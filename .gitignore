@@ -1,0 +1,34 @@
+# Python environment / cache
+.venv/
+__pycache__/
+.pytest_cache/
+*.pyc
+
+# Tool cache
+.cache/
+
+# Build artifacts and processing output
+build/
+portable/
+output/
+exports/
+
+# Debug / temporary files
+_debug_*
+_tmp_*
+_video_frame_*.png
+_rendered_viewer.*
+_viewer_module.js
+_viewer_script.js
+_thatopen_fragments_3_4_5.mjs
+review_pack.zip
+report_design_pack.zip
+_review_pack/
+_report_design_pack/
+
+# Generated/bundled UI snapshots (not source)
+CODEX-IFC UI standalone.html
+CODEX-IFC UI.dc.html
+
+# Manually staged for removal (kept on disk, not tracked)
+Delete/

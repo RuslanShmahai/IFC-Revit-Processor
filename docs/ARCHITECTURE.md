@@ -1,0 +1,356 @@
+# Architecture: REVIT-IFC Processor
+
+## 1. Purpose
+
+This document explains how the application is structured technically. Product requirements live in `PRD_IFC_Manager.md`; agent-specific instructions live in `../CLAUDE.md`.
+
+The architecture supports one main workflow:
+
+```text
+Revit IFC -> cleanup and normalization -> validation -> Trimble Connect-ready IFC
+```
+
+## 2. Application layers
+
+```text
+Qt Desktop UI
+  -> Processing orchestration
+  -> Manual IFC STEP parser / writer
+  -> Entity and relationship indexes
+  -> Processing steps
+  -> Excel export/import scripts
+  -> Embedded viewer bridge
+  -> Cached IFC structure backend
+  -> That Open / Fragments runtime
+```
+
+### 2.1 Qt Desktop UI
+
+Main file:
+
+```text
+process_ifc_qt.py
+```
+
+Responsibilities:
+
+- file selection;
+- script/scenario selection;
+- processing step toggles;
+- progress and log display;
+- Pset visibility tree;
+- spatial rename inputs;
+- Excel export/import controls;
+- embedded viewer tab;
+- IFC structure tree and Details panel;
+- JS bridge integration with viewer runtime.
+
+### 2.2 Core processing pipeline
+
+Main file:
+
+```text
+process_ifc.py
+```
+
+Responsibilities:
+
+- read IFC STEP text;
+- build useful indexes where needed;
+- run selected processing steps;
+- write output IFC;
+- produce processing report.
+
+Structured processing reports are built by the shared helper:
+
+```text
+processing_report.py
+```
+
+Responsibilities:
+
+- build a structured processing payload;
+- render Markdown summary text;
+- write JSON and Markdown report files next to the output IFC.
+
+### 2.3 Legacy/shared UI definitions
+
+File:
+
+```text
+process_ifc_ui.py
+```
+
+Responsibilities:
+
+- legacy tkinter layer;
+- shared step definitions used by current UI.
+
+Do not remove this file without checking whether the Qt UI still imports definitions from it.
+
+### 2.4 Excel scripts
+
+Files:
+
+```text
+scripts/export_ifc_elements_to_xlsx.py
+scripts/import_ifc_elements_from_xlsx.py
+```
+
+Responsibilities:
+
+- export IFC element data to workbook;
+- preserve `STEP ID` for roundtrip;
+- group attributes and Psets;
+- highlight editable columns;
+- import edited values safely;
+- return import/export stats for UI/reporting.
+
+Detailed rules are defined in `EXCEL_CONTRACT.md`.
+
+### 2.5 Embedded viewer
+
+Stack:
+
+- That Open / Fragments;
+- JavaScript runtime embedded in Qt web view;
+- Python JS bridge;
+- IFC structure tree and Details panel in Qt.
+
+The viewer is a validation workspace. It should not drive MVP scope beyond validation needs.
+
+Assembly behavior in the structure tree:
+
+- `IFCELEMENTASSEMBLY` is treated as a real tree node, not a visual-only group.
+- Assemblies are shown under their storey inside an `Assemblies` group when present.
+- Child elements are resolved through IFC aggregation relationships, not visual grouping.
+- Clicking an assembly keeps selection sync stable while highlighting the assembly's child elements.
+
+### 2.6 Cached structure backend
+
+File:
+
+```text
+ifc_backend.py
+```
+
+Responsibilities:
+
+- cache IFC structure snapshots for the tree;
+- reduce repeated viewer-side data reads;
+- provide lightweight structure data for the UI.
+
+## 3. Data flow: processing
+
+```text
+Source IFC file
+  -> read STEP text
+  -> parse entity lines
+  -> identify key IFC entities
+  -> optionally scan Psets and parameters
+  -> apply selected processing steps
+  -> write Output IFC
+  -> write processing report
+```
+
+Key IFC entities:
+
+- `IFCPROJECT`
+- `IFCSITE`
+- `IFCBUILDING`
+- `IFCBUILDINGSTOREY`
+- `IFCRELAGGREGATES`
+- `IFCRELCONTAINEDINSPATIALSTRUCTURE`
+- `IFCRELDEFINESBYPROPERTIES`
+
+## 4. Processing pipeline
+
+The current documented processing sequence is:
+
+1. `Remove IFCGROUP / IFCRELASSIGNSTOGROUP`
+2. `Reassign elements to correct storeys`
+3. `Rename spatial elements`
+4. `Remove relations to non-allowed psets`
+5. `Filter properties inside allowed psets`
+6. `Create assemblies from Assembly param`
+7. `Fix invalid input names`
+8. `Remove duplicate Revit assemblies`
+9. `Normalize Pset_Common`
+10. `Fill General Attributes.ObjectType`
+11. `Fill Manufacturer Info.ProductName`
+12. `Apply manufacturer catalog`
+13. `Fill FALSE for boolean props`
+14. `Remove empty property values`
+
+Architectural rule:
+
+- Keep this order stable unless a change is intentional, tested and documented.
+- The actual configured processing pipeline may include intermediate numbered actions such as `5.5`, `5.6`, `5.7`, `5.8`, or `11.5` depending on the selected script / `STEP_DEFS`.
+
+## 5. Spatial structure architecture
+
+Spatial correction depends on:
+
+- selected source parameter;
+- current IFC spatial relations;
+- available storey names;
+- optional manual overrides for Project / Site / Building.
+
+Supported storey source candidates:
+
+- `Level`;
+- `IfcSpatialContainer.Level`.
+
+Expected target structure:
+
+```text
+Project
+  -> Site
+    -> Building
+      -> Storey
+        -> Elements
+```
+
+## 6. Pset visibility architecture
+
+The Pset workflow has two layers:
+
+1. scan available Psets and parameters;
+2. write filtered IFC by removing unwanted Pset relations/properties.
+
+Rules:
+
+- Pset-level and parameter-level selection must both be supported.
+- Critical Psets needed by pipeline logic must be protected.
+- Non-allowed Pset relations are removed from output IFC.
+- Parameters inside allowed Psets may be filtered.
+
+## 7. Excel roundtrip architecture
+
+Export flow:
+
+```text
+Output or Source IFC
+  -> element scan
+  -> STEP ID / actual IFC class / identity fields
+  -> grouped attributes and Psets
+  -> XLSX workbook
+```
+
+Import flow:
+
+```text
+Input IFC + edited XLSX
+  -> find worksheet by STEP ID
+  -> match rows by STEP ID
+  -> validate editable fields
+  -> update existing values
+  -> write Output IFC
+  -> return import stats / UI report
+```
+
+Do not match Excel rows by row index.
+
+Safe v1 rule:
+
+```text
+Blank cell = no change
+<CLEAR> = intentional clear
+```
+
+## 8. Viewer architecture
+
+Viewer loading flow:
+
+```text
+IFC file
+  -> Fragments model
+  -> viewer metadata cache
+  -> structure tree
+  -> selection bridge
+  -> Qt Details panel
+```
+
+Selection flows:
+
+### Viewer-origin selection
+
+```text
+3D click
+  -> JS reportElementClick(payload)
+  -> Python _sync_selected_element_panel
+  -> Qt Details update
+  -> structure tree active row update
+```
+
+### Tree-origin selection
+
+```text
+Tree row click
+  -> active entity set
+  -> Details update
+  -> silent viewer selection
+  -> viewport focus restore
+```
+
+### Checkbox multi-selection
+
+```text
+Checkbox toggle
+  -> selection basket update
+  -> viewer multi-highlight
+  -> active row and Details unchanged
+```
+
+## 9. Viewer Pset resolution
+
+Important rule:
+
+```text
+model.getItemsData([localId]) does not return Psets directly.
+```
+
+To display Pset data:
+
+1. Run `OBC.IfcRelationsIndexer.process(model)` after model load.
+2. For an element localId, get `IsDefinedBy` relations.
+3. Resolve Pset entities.
+4. Resolve `HasProperties` relations.
+5. Read property names and nominal values.
+6. Send serialized Pset payload to Python Details panel.
+
+## 10. Performance principles
+
+- Processing must not block the main UI thread.
+- IFC structure should load in the background for large models.
+- Viewer metadata should be cached within the loaded model session.
+- Repeated selection should avoid repeated heavy `getItemsData` calls.
+
+## 11. Constraints
+
+- Current architecture uses manual STEP parsing and regex/string processing.
+- No IfcOpenShell dependency in current design.
+- This limits schema-level safety and requires strong test coverage.
+- IFC2x3/IFC4 differences must be handled conservatively.
+- Revit export behavior may vary by exporter version and project setup.
+
+## 12. Output artifacts
+
+Expected processing outputs:
+
+- output IFC;
+- processing report;
+- optional exported XLSX;
+- optional import stats / UI log.
+
+Reports should be human-readable and useful for QA, not only debug logs.
+
+### 12.1 Structured processing reports
+
+`process_ifc_qt.py` writes structured reports next to `Output IFC` in addition to the existing text log:
+
+- `output.with_suffix(".report.json")`
+- `output.with_suffix(".report.md")`
+- `output.with_suffix(".report.txt")`
+
+The worker keeps the existing `.report.txt` behavior and adds structured JSON/Markdown reports for downstream tooling and QA review.

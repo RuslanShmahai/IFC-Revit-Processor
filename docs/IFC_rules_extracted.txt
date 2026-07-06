@@ -1,0 +1,160 @@
+
+--- PAGE 1 ---
+EI ifc 
+ 
+IFC Implementation Instructions 
+1. Familiarize yourself with the IFC standard 
+Start by reviewing what IFC (Industry Foundation Classes) is. Refer to the official page: 
+https://www.buildingsmart.org/standards/bsi-standards/industry-foundation-classes/#learn-more 
+(Note: All content provided in this instruction is directly or indirectly based on information from this source.) 
+2. Explore the capabilities of your software 
+Research how your design software supports IFC workflows and how to use it correctly. 
+As examples, we have provided guidance for Revit and Archicad — see the section: 
+"Working with IFC: Archicad & Revit" 
+3. Review the file “IFC structure.html” 
+This file contains all essential information in a hierarchical structure (based on the source in point 1). 
+It provides an overview of the IFC model hierarchy and lists all available IFC classes with direct links for reference. 
+4. Assign the correct IFC class to each element 
+Based on the structure from point 3, ensure that every model element is assigned to an appropriate IFC class. 
+Then fill in the required attributes as listed in Table 1: List of Required Attributes. 
+ 
+Working with IFC: Archicad & Revit 
+ Archicad Resources 
+ Working with IFC in Archicad – Graphisoft Help 
+https://help.graphisoft.com/AC/28/INT/index.htm#t=_AC28_Help%2F121_IFC%2F121_IFC-1.htm 
+Official Archicad 28 documentation for IFC workflows, including import/export settings, mapping, and model structure. 
+ Revit Resources 
+ Revit IFC Resources / Manual – Autodesk Support 
+https://www.autodesk.com/support/technical/article/caas/sfdcarticles/sfdcarticles/Title-Revit-IFC-resources-manual.html 
+Collection of links to IFC documentation, plugins, and help topics. 
+ IFC Manual (PDF) – German-language guide by Autodesk 
+https://damassets.autodesk.net/content/dam/autodesk/draftr/2528/180213_IFC_Handbuch.pdf 
+A comprehensive manual describing Revit IFC workflows, classification, and export settings. 
+ 
+Placement and Alignment Requirements 
+1. Location 
+All elements must be correctly positioned relative to the project coordinate system. This ensures proper connectivity with other building 
+elements such as floors and slabs. The IfcLocalPlacement attribute shall be used to define the element's location. 
+2. Alignment 
+Elements must be aligned precisely to avoid any gaps or overlaps with adjacent elements. This is critical to maintain geometric 
+accuracy and ensure the compatibility of elements within the model. 
+3. Restriction on Redundant Attributes 
+Element attributes must not contain any unnecessary or redundant properties beyond those required for each class, as outlined in 
+Table 1: List of Required Attributes. 
+ 
+ 
+ 
+ 
+ 
+ 
+
+--- PAGE 2 ---
+EI ifc 
+ 
+ 
+Table 1. List of Required Attributes 
+№ Атрибут Опис 
+General Attributes 
+1 IFC Class IFC element class (e.g., IfcWall, IfcBeam, IfcColumn). Must match the appropriate IFC class. 
+2 Name Unique name reflecting element purpose and location in the project. 
+3 Description Additional details such as material, structure, or special features. 
+4 ObjectType Clearly defined object type (e.g., "External wall" , "Partition" , etc.). 
+5 Tag Unique tag for fast identification in drawings and models. 
+Pset_Common 
+6 LoadBearing TRUE/FALSE – is the element load-bearing. 
+7 OverallHeight Total height of the element for modeling and quantity calculations. 
+8 FireRating Fire resistance class (e.g., "EI 60"). 
+9 ThermalTransmittance Required for external elements – heat transfer coefficient. 
+10 Reference Unique reference for documentation alignment. 
+11 IsExternal TRUE/FALSE – indicates if the element is external. 
+12 AcousticRating Acoustic insulation rating, if applicable. 
+13 Status Element status (e.g., new, existing, to be removed, temporary). 
+14 SurfaceSpreadOfFlame Degree of surface flame spread. 
+15 Combustible TRUE/FALSE – is the material combustible. 
+16 IsSprinklered TRUE/FALSE – is the element sprinkler-equipped. 
+17 IsInsulated TRUE/FALSE – is the element insulated. 
+18 Finish Type of finish (e.g., paint, cladding). 
+19 Span Span of the element (e.g., for beams/columns). 
+20 Slope Slope of the element (e.g., walls, beams). 
+Qto_BaseQuantities 
+21 NetVolume Net volume of the element for material estimation. 
+22 GrossVolume Total gross volume including all constructive elements. 
+23 Length Element length for accurate calculation. 
+24 Width Element width for geometric modeling. 
+25 Height Actual height for modeling and quantity takeoff. 
+26 Area Surface area for material estimations. 
+27 CrossSectionArea Cross-sectional area for structural analysis. 
+28 Perimeter Element perimeter (specify type; not available for all in Revit). 
+29 GrossFootprintArea Total base area of the element. 
+30 NetFootprintArea Net base area of the element. 
+31 GrossSideArea Total side area of the element. 
+32 NetSideArea Net side area of the element. 
+33 OuterSurfaceArea Outer surface area of the element. 
+34 GrossWeight Gross weight of the element. 
+35 NetWeight Net weight of the element. 
+Manufacturer Information Properties 
+36 Manufacturer Manufacturer of the element or material. 
+37 ProductName Name of the product or element. 
+38 ReferenceLink Link to manufacturer or product documentation. 
+39 Description Description of material including specs and usage. 
+40 Article Product article number. 
+IfcMaterial 
+41 Material Material of the element. 
+42 Description Description of the material. 
+ 
+ 
+ 
+ 
+ 
+ 
+
+--- PAGE 3 ---
+EI ifc 
+ 
+ 
+Table 2. Example of Completed Attributes 
+№ Атрибут Опис 
+General Attributes 
+1 IFC Class IfcWall 
+2 Name Pilkington Profilit™ 
+3 Description Pilkington Profilit™ “one in 2” 
+4 ObjectType Interior wall 
+5 Tag WALL_G-001 
+Pset_Common 
+1 LoadBearing FALSE 
+2 OverallHeight 3.0 m 
+3 FireRating EI 30 
+4 ThermalTransmittance 0.25 Вт/м²K 
+5 Reference WALL_G-001 
+6 IsExternal TRUE 
+7 AcousticRating 45 дБ 
+8 Status New 
+9 SurfaceSpreadOfFlame Class B 
+10 Combustible FALSE 
+Qto_BaseQuantities 
+1 NetVolume 15.0 m³ 
+2 GrossVolume 16.5 m³ 
+3 Length 5.0 m 
+4 Width 0.083 m 
+5 Height 3.0 m 
+6 Area 15.0 m² 
+7 CrossSectionArea 0.9 m² 
+8 Perimeter 10.6 m 
+9 GrossFootprintArea 1.5 m² 
+10 NetFootprintArea 1.4 m² 
+11 GrossSideArea 17.0 m² 
+12 NetSideArea 16.5 m² 
+13 OuterSurfaceArea 17.5 m² 
+14 GrossWeight 1000 kg 
+15 NetWeight 800 kg 
+Manufacturer Information Properties 
+1 Manufacturer Pilkington 
+2 ProductName Pilkington Profilit™ “one in 2” 
+3 ReferenceLink https://www.pilkington.com/en/global/products/product-categories/glass-systems/pilkington-
+profilit 
+4 Description Glass thickness 7 mm, flange height 60 mm. The bending radius is 2650 mm. 
+5 Article 0000011 
+IfcMaterial 
+41 Material Glass 
+42 Description Tempered glass with 80% transparency white 
+ 
