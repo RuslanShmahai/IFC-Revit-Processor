@@ -45,6 +45,14 @@ Responsibilities:
 - IFC structure tree and Details panel;
 - JS bridge integration with viewer runtime.
 
+`process_ifc_qt.py` still holds the large `IfcViewerPanel` and `MainWindow` classes, but the following supporting pieces have been extracted into their own modules (flat files in the repo root, imported back by `process_ifc_qt.py`):
+
+- `ifc_structure_index.py` - `IfcStructureEntry` / `IfcStructureIndex`, the IFC hierarchy graph used by the structure tree and Details panel.
+- `ifc_visibility.py` - selection/visibility id resolution helpers used when syncing tree, checkbox and viewer selections.
+- `viewer_web.py` - `ViewerBridge` (QWebChannel JS<->Python bridge) and `ViewerWebPage` (console message capture).
+- `workspace_server.py` - `WorkspaceFileServer` and the `WORKSPACE_SERVER` singleton that serves local files to the embedded WebEngine viewer.
+- `qt_workers.py` - background `QObject` workers (`ProcessingWorker`, `ExcelScanWorker`, `ExcelExportWorker`, `ExcelImportWorker`, `StructureIndexWorker`) plus `available_scripts()`/`load_xlsx_importer()`.
+
 ### 2.2 Core processing pipeline
 
 Main file:
