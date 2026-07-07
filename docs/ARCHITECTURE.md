@@ -81,7 +81,7 @@ Responsibilities:
 - render Markdown summary text;
 - write JSON and Markdown report files next to the output IFC.
 
-### 2.3 Legacy/shared UI definitions
+### 2.3 Shared pipeline definitions
 
 File:
 
@@ -91,8 +91,11 @@ process_ifc_ui.py
 
 Responsibilities:
 
-- legacy tkinter layer;
-- shared step definitions used by current UI.
+- pipeline paths (`ROOT`, `SOURCE_DIR`, `OUTPUT_DIR`, `XLSX_EXPORTER`);
+- `STEP_DEFS` (shared step definitions used by the Qt UI);
+- dynamic script loaders (`load_processor_class`, `load_xlsx_exporter`).
+
+The module used to also host a legacy tkinter UI (`IfcUi` class, `main()`); that dead code was removed since nothing in the active application called it (`open_ifc_ui.bat` launches `process_ifc_qt.py`, not this file). The pre-cleanup version is preserved in git history.
 
 Do not remove this file without checking whether the Qt UI still imports definitions from it.
 

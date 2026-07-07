@@ -26,7 +26,7 @@ D:\CODEX-IFC\
 
 - `process_ifc_qt.py` - main Qt desktop UI.
 - `process_ifc.py` - core IFC processing pipeline.
-- `process_ifc_ui.py` - legacy tkinter layer and shared step definitions.
+- `process_ifc_ui.py` - shared pipeline paths, `STEP_DEFS` and script loaders reused by `process_ifc_qt.py`/`qt_workers.py`/`workspace_server.py`. The legacy tkinter UI it used to host was removed as dead code; the pre-cleanup version is preserved in git history (commit `477d2f7`).
 - `ifc_backend.py` - cached IFC structure snapshot for the viewer tree.
 - `scripts/export_ifc_elements_to_xlsx.py` - Excel export.
 - `scripts/import_ifc_elements_from_xlsx.py` - Excel import.
