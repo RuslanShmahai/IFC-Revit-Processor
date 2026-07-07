@@ -139,7 +139,7 @@ Detailed rules are defined in `EXCEL_CONTRACT.md`.
 
 Stack:
 
-- That Open / Fragments;
+- That Open / Fragments (`@thatopen/components@3.4.0`, `@thatopen/fragments@3.4.5`, Three.js r182, `camera-controls`, all loaded from unpkg at runtime);
 - JavaScript runtime embedded in Qt web view;
 - Python JS bridge;
 - IFC structure tree and Details panel in Qt.
@@ -152,6 +152,18 @@ Assembly behavior in the structure tree:
 - Assemblies are shown under their storey inside an `Assemblies` group when present.
 - Child elements are resolved through IFC aggregation relationships, not visual grouping.
 - Clicking an assembly keeps selection sync stable while highlighting the assembly's child elements.
+- Element/Assembly selection mode (`toggle_selection_mode`) resolves through `collect_structure_selection_ids()` (`ifc_visibility.py`) for both tree-origin and viewer-origin clicks; in assembly mode it walks `assembly_parent_by_child` up to the topmost assembly ancestor before expanding the selection, so members of nested assemblies still select the whole outer assembly.
+
+Structure tree selection:
+
+- Single-selection `QTreeWidget` (`QAbstractItemView.SingleSelection`), deliberately kept separate from the checkbox multi-selection basket (see `docs/DECISIONS.md`).
+- Ctrl+click and Shift+click add an Explorer-style multi-selection layer on top of that, implemented entirely in `viewer_panel_selection_mixin.py` (`_multi_selected_entity_ids`, `_multi_selected_items`, `_selection_anchor_item`, `_handle_structure_item_multi_click`, `_collect_visible_range_items`), independent from the checkbox basket.
+
+Rendering/visibility notes (see `docs/DECISIONS.md` for the bug history behind these):
+
+- The renderer (`OBC.SimpleRenderer`) is constructed with `{ logarithmicDepthBuffer: true }` to avoid z-fighting between thin embedded geometry (rebar) and solid elements at distance; camera near/far clip planes are also recomputed continuously from the live camera-to-target distance (on `camera.controls`'s `"update"` event), not just at discrete fit/selection moments.
+- The 3D grid is hidden by default and toggled through `grid.config.visible` (`OBC.Grids.list.get(world.uuid)`) - the grid object has no `.visible`/`.three.visible` property directly.
+- `Hide` / `Isolate` / `Show All` / `Transparent` are dispatched generically through `_dispatch_visibility_action()` / `window.__viewerVisibilityController`. `Transparent` only fades color/alpha; it does not disable depth-write, so a transparent element still occludes geometry behind it (a library limitation, not a bug in this codebase) - `Hide` is the correct tool for "see what's behind/inside".
 
 ### 2.6 Cached structure backend
 
@@ -327,6 +339,16 @@ Checkbox toggle
   -> selection basket update
   -> viewer multi-highlight
   -> active row and Details unchanged
+```
+
+### Ctrl/Shift tree multi-selection
+
+```text
+Ctrl+click or Shift+click on a tree row
+  -> multi-selection item/entity list update (independent from checkbox basket)
+  -> merged selection ids (assembly-expanded per selection mode)
+  -> silent viewer sync
+  -> Details shows last-clicked element, with a "+N more" suffix when N > 1
 ```
 
 ## 9. Viewer Pset resolution

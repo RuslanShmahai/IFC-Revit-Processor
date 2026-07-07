@@ -28,6 +28,9 @@ This file defines current implementation priorities. It prevents the roadmap fro
 | Viewer | Keep tree <-> viewer selection sync stable | Done | Protect feedback-loop fixes. |
 | Viewer | Keep checkbox multi-selection independent from active row/details | Done | BIMVision-like behavior. |
 | Viewer | Show Pset data in Properties through relations indexer | Done | Do not expect `getItemsData` to return Psets directly. |
+| Viewer | Fix z-fighting (rebar bleeding through solid elements) | Done | Root cause was missing `logarithmicDepthBuffer`, not near/far tuning. See `DECISIONS.md` #10. Manually confirmed fixed. |
+| Viewer | Fix grid default-visibility toggle | Done | Wrong API (`grid.visible`) and wrong lookup key (`world` vs `world.uuid`). See `DECISIONS.md` #11. Manually confirmed fixed. |
+| Viewer | Ctrl+click / Shift+click multi-selection in structure tree | Done | Explorer-style, independent from checkbox basket. |
 | QA | Add processing/export/import reports | Partial | Minimal Excel import JSON/MD report exists; minimal Excel export JSON/MD report exists; Qt processing worker writes `.report.json` and `.report.md`; existing `.report.txt` is preserved; UI report summary / in-app report viewer still need consistency. |
 | Build | Keep portable build reproducible | In progress | `build_portable.ps1 -Clean`; VERIFY on a clean target machine. |
 
@@ -37,7 +40,7 @@ This file defines current implementation priorities. It prevents the roadmap fro
 |---|---|---|---|
 | Viewer | Strengthen selected element visual highlight | Todo | Outline/material/multi-selection feedback. |
 | Viewer | BIM Vision-like assembly tree behavior for Element Assemblies | Done | Assemblies are expandable under storeys, selection sync is preserved, and child elements remain reachable. |
-| Viewer | Add Hide / Isolate / Show All actions | In progress | Buttons and controller are wired; manual QA on real models still needed. |
+| Viewer | Add Hide / Isolate / Show All / Transparent actions | Done | Buttons and controller wired and manually confirmed. `Transparent` is cosmetic-only (does not disable depth-write, library limitation) - see `DECISIONS.md` #12; use `Hide` to see behind/inside an element. |
 | Viewer | Tune zoom-to-selection on large real IFC files | Todo | Especially structural models. |
 | Performance | Cache resolved local/global IDs | Todo | Reduce repeated viewer metadata reads. |
 | Psets | Add project/profile-specific visibility presets | Todo | Later than core Pset filtering. |

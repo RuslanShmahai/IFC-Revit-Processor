@@ -99,17 +99,25 @@ Do not reorder or remove these steps unless the task explicitly requires it and 
 - Tree row selection and checkbox multi-selection are separate flows.
 - A row click changes active element and Details.
 - A checkbox changes the multi-selection basket without stealing active row/details focus.
+- Ctrl+click (additive) and Shift+click (range, from a stable anchor) provide Explorer-style multi-selection in the structure tree, independent from the checkbox basket. Anchor resets on a plain click, moves to the clicked row on Ctrl+click, and stays fixed across repeated Shift+clicks.
 - After tree-origin selection, focus returns to the 3D viewport so mouse wheel controls the camera.
+- The 3D grid is hidden by default (`grid_visibility_checkbox`, unchecked); the camera "View"/"Sides" toolbar was removed entirely.
+- `Hide` / `Isolate` / `Show All` / `Transparent` (fixed 40% opacity toggle) act on the active row or checked selection.
+- Element/Assembly selection-mode toggle affects both tree-origin and viewer-origin clicks, including members of nested assemblies (walks up to the topmost assembly ancestor).
 
 ## Viewer rules
 
-- The viewer uses That Open / Fragments.
+- The viewer uses That Open / Fragments (`@thatopen/components@3.4.0`, `@thatopen/fragments@3.4.5`, loaded from unpkg CDN).
 - Tree-origin selection must be sent to the viewer in silent mode to avoid feedback loops.
 - Selection metadata is cached for the current viewer session.
 - Zoom-to-selection should keep the fallback chain: BoundingBoxer -> model box API -> camera fit fallback.
 - `getItemsData([localId])` does not return Psets directly.
 - Psets in Properties require `OBC.IfcRelationsIndexer`.
 - Do not remove the viewer click synchronization protection described in `docs/DECISIONS.md`.
+- The renderer is created with `logarithmicDepthBuffer: true` to prevent z-fighting (thin geometry such as rebar bleeding through solid elements at distance). Do not remove this flag; adjusting near/far clip planes alone does not fix this class of bug (see `docs/DECISIONS.md`).
+- `That Open` grid visibility must be controlled via `grid.config.visible` and looked up via `Grids.list.get(world.uuid)` - `grid.visible`/`grid.three.visible` and looking up by the `world` object itself do not exist/work on this library version.
+- The `Transparent` visibility action is cosmetic only: the underlying library does not expose a way to disable depth-write for faded elements through its public API, so a transparent element still fully occludes geometry behind it. Use `Hide` when the goal is to see what is behind/inside an element, not `Transparent`.
+- Fine, dense geometry (e.g. reinforcement mesh) may not render at large camera distances due to the library's built-in LOD system; this is expected performance behavior, not a bug - it reappears when zooming in.
 
 ## Do not do
 

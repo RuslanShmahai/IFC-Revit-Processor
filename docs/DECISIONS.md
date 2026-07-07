@@ -200,3 +200,95 @@ Implication:
 - Add hide/isolate/show and stronger highlight first.
 - Add coloring only after selection/visibility is stable.
 - Add multi-IFC and BCF as separate roadmap stages.
+
+## 10. Bug: rebar/thin geometry z-fighting through solid elements at distance
+
+### Symptom
+
+Thin embedded geometry (reinforcement/rebar) visibly "bled through" solid elements (concrete beams/slabs) when the camera was zoomed out or at a moderate distance; correct up close.
+
+### Cause
+
+Classic z-fighting from depth-buffer precision loss. The initial camera clip configuration used `near = 0.01`, `far = 1000000` - a `far/near` ratio of 100,000,000:1, far beyond what a standard (linear, non-logarithmic) depth buffer can represent with useful precision at typical viewing distances.
+
+Two follow-up attempts before finding the real fix:
+
+- Tightening `near`/`far` to fixed smaller values broke large/offset models entirely (the viewer went blank) because Revit-exported IFCs can place geometry far from the world origin.
+- Making `near`/`far` "adaptive" to the camera-to-target distance (`near = distance * 0.0005`, `far = distance * 50`, clamped) avoided the blank-viewer regression but did **not** actually improve the ratio - both terms scale linearly with distance, so `far/near` stayed a constant ~100,000:1 regardless of distance. The z-fighting persisted.
+
+### Fix
+
+Confirmed via the actual `@thatopen/components` source/docs (`SimpleRenderer` constructor signature): pass `{ logarithmicDepthBuffer: true }` as the third argument to `new OBC.SimpleRenderer(components, viewerViewport, { logarithmicDepthBuffer: true })`. This is the standard Three.js fix for scenes with a large depth range - it distributes depth precision logarithmically instead of linearly.
+
+The adaptive near/far clip-plane logic (`configureCameraClipping`, recomputed on every `camera.controls` `"update"` event, not just at discrete fit/selection moments) is kept as a secondary safety net against the "viewer disappears" failure mode, not as the primary z-fighting fix.
+
+### Do not
+
+- Do not assume tightening or "adapting" near/far alone fixes z-fighting at this project's scene scale - check whether the ratio actually changes before trusting a near/far-only fix.
+- Do not remove `logarithmicDepthBuffer: true` from the renderer constructor.
+
+## 11. Bug: grid stayed visible despite `setGridVisible(false)`
+
+### Symptom
+
+The 3D grid was visible by default even though it is supposed to be hidden until the user checks "Show grid", and toggling the checkbox appeared unreliable.
+
+### Cause
+
+`setGridVisible()` used a wrong lookup and a wrong property, confirmed against the actual `@thatopen/components` source (`Grids`/`SimpleGrid` classes on GitHub):
+
+- `Grids.list` is a `Map<string, SimpleGrid>` keyed by **`world.uuid`** (a string). The code looked it up with `gridsManager.list.get(world)` - the `world` object itself, not its `.uuid` - which is guaranteed to miss.
+- Grid visibility is exposed only through the **`grid.config.visible`** setter (which itself toggles `grid.three.visible` and adds/removes the mesh from the scene). The code tried `grid.visible` and `grid.three.visible` directly - neither property exists on `SimpleGrid`.
+
+Both bugs together meant the hide call always silently no-opped (through a `console.warn` fallback), regardless of timing or retries.
+
+### Fix
+
+```javascript
+const grid = gridsManager?.list?.get?.(world.uuid) ?? null;
+if (grid && grid.config) {
+  grid.config.visible = visible;
+}
+```
+
+### Do not
+
+- Do not assume That Open component objects/managers expose a plain `.visible` property without checking - many use a `.config` object with setters that also handle scene membership.
+- Before guessing at a third-party library's API from naming conventions, check the actual source (GitHub `ThatOpen/engine_components` / `ThatOpen/engine_fragment`) or `docs.thatopen.com` - this resolved two separate misdiagnosed "fixes" faster than further static-code guessing would have.
+
+## 12. Known limitation: `Transparent` visibility action does not disable depth-write
+
+### Symptom
+
+Making a solid element (e.g. a concrete slab) transparent via the `Transparent` toggle does not reveal geometry positioned behind/inside it (e.g. embedded rebar) - the rebar stays fully invisible, not just faded.
+
+### Cause
+
+`FragmentsModel.setOpacity()` (`@thatopen/fragments@3.4.5`) only changes color/alpha; per its GitHub source (`HighlightManager.setOpacity` delegates into a Web Worker, whose internals are not part of the public API), there is no exposed way to disable `depthWrite` for the faded element. A faded-but-still-depth-writing element continues to fully occlude whatever is behind it in the depth buffer, even though it renders visually transparent.
+
+### Rule
+
+```text
+Transparent = cosmetic fade only, still fully occludes by depth.
+Hide = actually removes geometry from the depth buffer.
+```
+
+Use `Hide` (not `Transparent`) when the goal is to see what is behind or inside an element. Do not attempt to patch this via the library's private Web Worker internals - it is an architectural limitation of the batched/instanced rendering approach, not a bug in this codebase.
+
+## 13. Known behavior: fine geometry disappears at distance, reappears when zoomed in
+
+### Symptom
+
+Dense/fine geometry (e.g. reinforcement mesh/mat) is missing when viewing a model from a distance, but appears correctly once the camera zooms in close.
+
+### Cause
+
+The That Open / Fragments runtime has a built-in Level-of-Detail (LOD) system (`material.isLodMaterial`, referenced in the polygon-offset material patch in `_render_html`) that swaps in simplified geometry at distance for performance on large BIM models. Very fine/dense geometry is not represented in the simplified LOD tier.
+
+### Rule
+
+```text
+This is expected LOD behavior on large models, not a data-loss or rendering bug.
+```
+
+Do not attempt to disable/tune the LOD system to "fix" this without an explicit performance-tradeoff discussion - it exists specifically to keep large models responsive.
