@@ -13,6 +13,9 @@ portable/
 output/
 exports/
 
+# Large sample/input IFC files (not source code, exceed GitHub's file size limit)
+source/
+
 # Debug / temporary files
 _debug_*
 _tmp_*
