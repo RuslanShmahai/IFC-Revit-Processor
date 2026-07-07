@@ -434,11 +434,6 @@ class ViewerPanelTreeMixin:
                 self._structure_item_by_entity[entity_id] = item
                 if group_mode:
                     item.setChildIndicatorPolicy(QTreeWidgetItem.ShowIndicator)
-                elif self._structure_item_is_expandable(entity_id):
-                    item.setChildIndicatorPolicy(QTreeWidgetItem.ShowIndicator)
-                    placeholder = QTreeWidgetItem(["", "Loading members", "", ""])
-                    placeholder.setFlags(placeholder.flags() & ~Qt.ItemIsSelectable)
-                    item.addChild(placeholder)
                 return item
 
             def add_spatial_branch(parent_item: QTreeWidgetItem | QTreeWidget, entity_id: int) -> QTreeWidgetItem:

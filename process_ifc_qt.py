@@ -1789,18 +1789,12 @@ class IfcViewerPanel(
       }}
       try {{
         const gridsManager = app.components?.get?.(OBC.Grids);
-        const grid = gridsManager?.list?.get?.(world) ?? gridsManager?.get?.(world) ?? null;
-        if (grid) {{
-          if ("visible" in grid) {{
-            grid.visible = visible;
-            return true;
-          }}
-          if (grid.three && "visible" in grid.three) {{
-            grid.three.visible = visible;
-            return true;
-          }}
+        const grid = gridsManager?.list?.get?.(world.uuid) ?? null;
+        if (grid && grid.config) {{
+          grid.config.visible = visible;
+          return true;
         }}
-        console.warn("Grid visibility toggle: no direct visibility API found on grid instance", grid);
+        console.warn("Grid visibility toggle: grid instance not found for this world", grid);
       }} catch (error) {{
         console.warn("Grid visibility toggle failed", error);
       }}
@@ -2513,8 +2507,28 @@ class IfcViewerPanel(
       if (!camera3d) {{
         return;
       }}
-      camera3d.near = 0.01;
-      camera3d.far = 1000000;
+      // Base near/far on the camera-to-target distance so the clip planes
+      // scale with the model actually being viewed (its own size, not the
+      // model's absolute offset from the world origin, which Revit exports
+      // can place arbitrarily far away). A fixed static range either clips
+      // large/offset models entirely or, if left too wide, loses depth
+      // precision at distance and causes thin geometry (e.g. rebar) to
+      // z-fight/bleed through solid elements when zoomed out.
+      let distance = 0;
+      try {{
+        const position = getPositionVector();
+        const target = getTargetVector();
+        distance = position.distanceTo(target);
+      }} catch (error) {{
+        distance = 0;
+      }}
+      if (!Number.isFinite(distance) || distance <= 0) {{
+        camera3d.near = 0.1;
+        camera3d.far = 1000000;
+      }} else {{
+        camera3d.near = Math.min(Math.max(distance * 0.0005, 0.01), 5);
+        camera3d.far = Math.max(distance * 50, 1000);
+      }}
       if (typeof camera3d.updateProjectionMatrix === "function") {{
         camera3d.updateProjectionMatrix();
       }}
@@ -3086,7 +3100,7 @@ class IfcViewerPanel(
       let rendererReady = false;
       for (let attempt = 0; attempt < 3 && !rendererReady; attempt += 1) {{
         try {{
-          world.renderer = new OBC.SimpleRenderer(components, viewerViewport);
+          world.renderer = new OBC.SimpleRenderer(components, viewerViewport, {{ logarithmicDepthBuffer: true }});
           rendererReady = true;
         }} catch (error) {{
           console.warn(`SimpleRenderer creation failed (attempt ${{attempt + 1}}/3)`, error);
@@ -3124,6 +3138,11 @@ class IfcViewerPanel(
       world.camera.controls.addEventListener("update", () => {{
         // Keep camera movement lightweight; selection refresh happens on explicit
         // model load / camera presets / selection actions instead of every frame.
+        // Clip planes are cheap to recompute though, and must track the live
+        // camera-to-target distance (not just fit-time distance) or depth
+        // precision drifts as the user manually zooms/pans, causing thin
+        // geometry (e.g. rebar) to z-fight through solid elements.
+        configureCameraClipping(world.camera);
       }});
       world.onCameraChanged.add((camera) => {{
         for (const [, model] of fragments.list) {{
@@ -3140,7 +3159,7 @@ class IfcViewerPanel(
         if (!("isLodMaterial" in material && material.isLodMaterial)) {{
           material.polygonOffset = true;
           material.polygonOffsetUnits = 1;
-          material.polygonOffsetFactor = Math.random();
+          material.polygonOffsetFactor = 1;
         }}
       }});
 
@@ -3382,6 +3401,15 @@ class IfcViewerPanel(
           await app.world.camera.fitToItems();
           configureCameraClipping(app.world.camera);
           app.fragments.core.update(true);
+          // The grid is hidden right after creation, before the model
+          // finishes loading; re-apply here in case that first call raced
+          // against grid/world initialization and silently no-opped.
+          (function retryHideGrid(attempts) {{
+            if (setGridVisible(false) || attempts <= 0) {{
+              return;
+            }}
+            window.setTimeout(() => retryHideGrid(attempts - 1), 200);
+          }})(3);
         }} catch (error) {{
           console.error(error);
         }}
