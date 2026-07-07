@@ -17,10 +17,13 @@ def _resolve_root() -> Path:
     return Path(__file__).resolve().parent
 
 
+APP_NAME = "REVIT-IFC Processor"
+
 ROOT = _resolve_root()
 SOURCE_DIR = ROOT / "source"
 OUTPUT_DIR = ROOT / "output"
 XLSX_EXPORTER = ROOT / "scripts" / "export_ifc_elements_to_xlsx.py"
+SPATIAL_TEMPLATES_FILE = ROOT / "spatial_templates.json"
 
 STEP_DEFS = [
     (

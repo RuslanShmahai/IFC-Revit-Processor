@@ -53,6 +53,15 @@ Responsibilities:
 - `workspace_server.py` - `WorkspaceFileServer` and the `WORKSPACE_SERVER` singleton that serves local files to the embedded WebEngine viewer.
 - `qt_workers.py` - background `QObject` workers (`ProcessingWorker`, `ExcelScanWorker`, `ExcelExportWorker`, `ExcelImportWorker`, `StructureIndexWorker`) plus `available_scripts()`/`load_xlsx_importer()`.
 
+`MainWindow` is assembled from mixins via multiple inheritance (`class MainWindow(MainWindowStepsMixin, MainWindowSpatialMixin, MainWindowVisiblePsetsMixin, MainWindowExcelMixin, QMainWindow)`), each holding the methods for one tab/section while sharing the same `self` state - no attribute paths change, so cross-tab calls (e.g. `run()` reading `selected_steps()`/`spatial_name_overrides()`) keep working through the MRO:
+
+- `main_window_steps_mixin.py` - script/scenario selection and processing-step checkboxes.
+- `main_window_spatial_mixin.py` - Project/Building/Site rename overrides and saved templates.
+- `main_window_visible_psets_mixin.py` - the "Visible Psets in IFC" tree.
+- `main_window_excel_mixin.py` - the Excel Export/Import tab.
+
+`IfcViewerPanel` remains a single large class inside `process_ifc_qt.py`; its split into mixins is a separate, higher-risk future step (feedback-loop protections in selection sync require careful manual QA before being reorganized).
+
 ### 2.2 Core processing pipeline
 
 Main file:
