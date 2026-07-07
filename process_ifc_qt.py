@@ -556,6 +556,8 @@ class IfcViewerPanel(
         self._selected_structure_item: QTreeWidgetItem | None = None
         self._current_structure_entity: int | None = None
         self._current_selection_ids: list[int] = []
+        self._last_viewer_sync_entity: int | None = None
+        self._last_viewer_sync_ids: list[int] = []
         self._viewer_selection_echo_ids: set[int] = set()
         self._viewer_selection_echo_until = 0.0
         self._checked_structure_ids: list[int] = []
@@ -754,6 +756,8 @@ class IfcViewerPanel(
         self._structure_load_token += 1
         self._structure_index = None
         self._current_structure_entity = None
+        self._last_viewer_sync_entity = None
+        self._last_viewer_sync_ids = []
         self._selected_structure_item = None
         if self.structure_tree_panel is not None and self.structure_toggle is not None and self.structure_splitter is not None:
             self.structure_tree_panel.setVisible(True)

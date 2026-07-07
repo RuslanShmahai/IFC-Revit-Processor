@@ -8,6 +8,7 @@ from the active row/Details panel). Keep these methods together.
 from __future__ import annotations
 
 import json
+import time
 
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import QTreeWidgetItem
@@ -125,10 +126,12 @@ class ViewerPanelSelectionMixin:
         if self._structure_index is None:
             return
         ids = selection_ids if selection_ids is not None else self._collect_selection_ids(entity_id)
-        if not zoom and ids == self._current_selection_ids and entity_id == self._current_structure_entity:
+        if not zoom and ids == self._last_viewer_sync_ids and entity_id == self._last_viewer_sync_entity:
             return
         if not ids:
             self._current_selection_ids = []
+            self._last_viewer_sync_entity = None
+            self._last_viewer_sync_ids = []
             self._run_viewer_js(
                 "(function retryClear(attempts) {"
                 "  const controller = window.__viewerSelectionController;"
@@ -148,6 +151,8 @@ class ViewerPanelSelectionMixin:
             if isinstance(item_id, int) and self._structure_index._global_id(item_id)
         ]
         self._current_selection_ids = ids
+        self._last_viewer_sync_entity = entity_id
+        self._last_viewer_sync_ids = ids
         if silent:
             self._viewer_selection_echo_ids = {item_id for item_id in ids if isinstance(item_id, int)}
             self._viewer_selection_echo_until = time.monotonic() + 1.2
