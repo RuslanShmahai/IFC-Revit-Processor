@@ -220,6 +220,14 @@ class ViewerPanelBridgeMixin:
         self.viewer_controls_toggle.setText("▸" if collapsed else "▾")
         self.viewer_controls_toggle.setToolTip("Expand viewer controls" if collapsed else "Collapse viewer controls")
 
+    def toggle_grid_visibility(self, checked: bool) -> None:
+        state = "true" if checked else "false"
+        self._run_viewer_js(
+            f"if (window.__thatOpenBridge && typeof window.__thatOpenBridge.setGridVisible === 'function') {{"
+            f"  window.__thatOpenBridge.setGridVisible({state});"
+            f"}}"
+        )
+
     def _viewer_page(self):
         if QWebEngineView is None or not hasattr(self, "web_view"):
             return None

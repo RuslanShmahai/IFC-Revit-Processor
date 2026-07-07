@@ -171,6 +171,9 @@ class ViewerPanelTreeMixin:
         self.visibility_show_all_button = QPushButton("Show All")
         self.visibility_show_all_button.clicked.connect(lambda _checked=False: self._dispatch_visibility_action("showAll"))
         visibility_layout.addWidget(self.visibility_show_all_button)
+        self.visibility_transparent_button = QPushButton("Transparent")
+        self.visibility_transparent_button.clicked.connect(lambda _checked=False: self._dispatch_visibility_action("transparent"))
+        visibility_layout.addWidget(self.visibility_transparent_button)
         visibility_layout.addStretch(1)
         body_layout.addWidget(visibility_bar)
 

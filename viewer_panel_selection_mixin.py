@@ -11,7 +11,7 @@ import json
 import time
 
 from PySide6.QtCore import Qt, QTimer
-from PySide6.QtWidgets import QTreeWidgetItem
+from PySide6.QtWidgets import QApplication, QTreeWidgetItem
 
 from ifc_structure_index import SPATIAL_TYPES
 from ifc_visibility import collect_structure_selection_ids
@@ -42,7 +42,7 @@ class ViewerPanelSelectionMixin:
             self._queue_structure_selection_sync(
                 entity_id,
                 zoom=False,
-                selection_ids=[entity_id],
+                selection_ids=self._collect_selection_ids(entity_id),
                 silent=True,
                 focus=False,
             )
@@ -489,6 +489,94 @@ class ViewerPanelSelectionMixin:
                 return found
         return None
 
+    def _apply_multi_selection_highlight(self, items: list[QTreeWidgetItem]) -> None:
+        for old_item in self._multi_selected_items:
+            if old_item not in items:
+                self._apply_structure_item_style(old_item, selected=False)
+        for new_item in items:
+            self._apply_structure_item_style(new_item, selected=True)
+        self._multi_selected_items = list(items)
+
+    def _iter_visible_structure_items(self) -> list[QTreeWidgetItem]:
+        items: list[QTreeWidgetItem] = []
+
+        def visit(item: QTreeWidgetItem) -> None:
+            items.append(item)
+            if item.isExpanded():
+                for i in range(item.childCount()):
+                    visit(item.child(i))
+
+        for i in range(self.structure_tree.topLevelItemCount()):
+            visit(self.structure_tree.topLevelItem(i))
+        return items
+
+    def _collect_visible_range_items(
+        self, start_item: QTreeWidgetItem, end_item: QTreeWidgetItem
+    ) -> list[QTreeWidgetItem]:
+        if start_item is end_item:
+            return [start_item]
+        visible = self._iter_visible_structure_items()
+        try:
+            start_idx = visible.index(start_item)
+            end_idx = visible.index(end_item)
+        except ValueError:
+            return [end_item]
+        lo, hi = sorted((start_idx, end_idx))
+        return visible[lo : hi + 1]
+
+    def _handle_structure_item_multi_click(
+        self, item: QTreeWidgetItem, entity_id: int, *, shift: bool
+    ) -> None:
+        if shift and self._selection_anchor_item is not None:
+            selected_items = self._collect_visible_range_items(self._selection_anchor_item, item)
+        else:
+            selected_items = list(self._multi_selected_items)
+            if not selected_items and self._selection_anchor_item is not None and self._selection_anchor_item is not item:
+                # Seed the multi-set with the item that was active via a plain click,
+                # so the first Ctrl+click extends it instead of starting from scratch.
+                selected_items = [self._selection_anchor_item]
+            if item in selected_items:
+                selected_items = [existing for existing in selected_items if existing is not item]
+            else:
+                selected_items = selected_items + [item]
+            self._selection_anchor_item = item
+
+        entity_ids: list[int] = []
+        seen: set[int] = set()
+        for sel_item in selected_items:
+            eid, _selection_ids = self._structure_entity_from_item(sel_item)
+            if not isinstance(eid, int) or eid in seen:
+                continue
+            index = self._structure_index
+            kind = index.node_kind(eid) if index is not None else None
+            if kind == "IFCGROUP":
+                continue
+            seen.add(eid)
+            entity_ids.append(eid)
+
+        if not entity_ids:
+            return
+
+        self._set_structure_item_highlight(None)
+        self._apply_multi_selection_highlight(selected_items)
+        self._multi_selected_entity_ids = entity_ids
+
+        union_ids = self._merge_selection_ids(*[self._collect_selection_ids(eid) for eid in entity_ids])
+        self._current_structure_entity = entity_id
+        self._current_selection_ids = union_ids
+        self._populate_structure_details(entity_id, None)
+        if len(entity_ids) > 1:
+            self.selected_element_meta.setText(
+                f"{self.selected_element_meta.text()}  ·  {len(entity_ids)} elements selected"
+            )
+        self._queue_structure_selection_sync(
+            entity_id,
+            zoom=False,
+            selection_ids=union_ids,
+            silent=True,
+            focus=True,
+        )
+
     def _on_structure_item_clicked(self, item: QTreeWidgetItem, column: int) -> None:
         if item.text(1) == "Loading members":
             return
@@ -507,7 +595,17 @@ class ViewerPanelSelectionMixin:
             )
             if kind == "IFCELEMENTASSEMBLY" and not item.isExpanded():
                 item.setExpanded(True)
+
+            modifiers = QApplication.keyboardModifiers()
+            if not browse_only and (modifiers & Qt.ControlModifier or modifiers & Qt.ShiftModifier):
+                self._handle_structure_item_multi_click(item, entity_id, shift=bool(modifiers & Qt.ShiftModifier))
+                return
+
+            if self._multi_selected_items:
+                self._apply_multi_selection_highlight([])
+                self._multi_selected_entity_ids = []
             self._set_structure_item_highlight(item)
+            self._selection_anchor_item = item
             previous_entity = self._current_structure_entity
             previous_ids = list(self._current_selection_ids)
             self._populate_structure_details(entity_id, None)

@@ -558,6 +558,9 @@ class IfcViewerPanel(
         self._current_selection_ids: list[int] = []
         self._last_viewer_sync_entity: int | None = None
         self._last_viewer_sync_ids: list[int] = []
+        self._multi_selected_entity_ids: list[int] = []
+        self._multi_selected_items: list[QTreeWidgetItem] = []
+        self._selection_anchor_item: QTreeWidgetItem | None = None
         self._viewer_selection_echo_ids: set[int] = set()
         self._viewer_selection_echo_until = 0.0
         self._checked_structure_ids: list[int] = []
@@ -679,6 +682,12 @@ class IfcViewerPanel(
         form_layout.addWidget(QLabel("Info"), 4, 0, Qt.AlignTop)
         form_layout.addWidget(self.model_info_label, 4, 1)
 
+        self.grid_visibility_checkbox = QCheckBox("Show grid")
+        self.grid_visibility_checkbox.setChecked(False)
+        self.grid_visibility_checkbox.toggled.connect(self.toggle_grid_visibility)
+        form_layout.addWidget(QLabel("Grid"), 5, 0)
+        form_layout.addWidget(self.grid_visibility_checkbox, 5, 1)
+
         form_layout.setColumnStretch(1, 1)
         body_layout.addWidget(form)
         self.viewer_controls_body.setVisible(False)
@@ -758,6 +767,9 @@ class IfcViewerPanel(
         self._current_structure_entity = None
         self._last_viewer_sync_entity = None
         self._last_viewer_sync_ids = []
+        self._multi_selected_entity_ids = []
+        self._multi_selected_items = []
+        self._selection_anchor_item = None
         self._selected_structure_item = None
         if self.structure_tree_panel is not None and self.structure_toggle is not None and self.structure_splitter is not None:
             self.structure_tree_panel.setVisible(True)
@@ -1326,60 +1338,6 @@ class IfcViewerPanel(
           <div class="value" id="viewerElementCount">-</div>
         </div>
       </div>
-      <div class="toolbar" aria-label="Viewer toolbar">
-        <div class="toolbar-group">
-          <span class="toolbar-label">View</span>
-          <button class="toolbar-button" data-view-action="fit" type="button">
-            <span class="toolbar-icon" aria-hidden="true">
-              <svg viewBox="0 0 12 12"><path d="M1.5 3V1.5H3"/><path d="M9 1.5h1.5V3"/><path d="M10.5 9v1.5H9"/><path d="M3 10.5H1.5V9"/><path d="M3 6h6"/><path d="M6 3v6"/></svg>
-            </span>Fit
-          </button>
-          <button class="toolbar-button" data-view-action="reset" type="button">
-            <span class="toolbar-icon" aria-hidden="true">
-              <svg viewBox="0 0 12 12"><path d="M2.2 5.5A4.5 4.5 0 1 1 6 10.5"/><path d="M2.2 5.5H4.7"/><path d="M2.2 5.5 3.9 7.2"/></svg>
-            </span>Reset
-          </button>
-          <button class="toolbar-button" data-view-action="iso" type="button">
-            <span class="toolbar-icon" aria-hidden="true">
-              <svg viewBox="0 0 12 12"><path d="M6 1.5 10.2 3.8 6 6 1.8 3.8 6 1.5Z"/><path d="M1.8 3.8v4.4L6 10.5l4.2-2.3V3.8"/><path d="M6 6v4.5"/></svg>
-            </span>Iso
-          </button>
-          <button class="toolbar-button" data-view-action="axo" type="button">
-            <span class="toolbar-icon" aria-hidden="true">
-              <svg viewBox="0 0 12 12"><path d="M6 1.8 10 4.1 6 6.3 2 4.1 6 1.8Z"/><path d="M2 4.1v3.6L6 9.8l4-2.1V4.1"/><path d="M2.8 7.4 6 5.8l3.2 1.6"/></svg>
-            </span>Axo
-          </button>
-        </div>
-        <div class="toolbar-group">
-          <span class="toolbar-label">Sides</span>
-          <button class="toolbar-button" data-view-action="top" type="button">
-            <span class="toolbar-icon" aria-hidden="true">
-              <svg viewBox="0 0 12 12"><path d="M2 3.5 6 1.5l4 2-4 2-4-2Z"/><path d="M2 3.5v4l4 2 4-2v-4"/><path d="M6 5.5v4"/></svg>
-            </span>Top
-          </button>
-          <button class="toolbar-button" data-view-action="front" type="button">
-            <span class="toolbar-icon" aria-hidden="true">
-              <svg viewBox="0 0 12 12"><path d="M2.2 3.5h7.6v5H2.2z"/><path d="M6 3.5v5"/><path d="M1.5 8.5h9"/></svg>
-            </span>Front
-          </button>
-          <button class="toolbar-button" data-view-action="back" type="button">
-            <span class="toolbar-icon" aria-hidden="true">
-              <svg viewBox="0 0 12 12"><path d="M2.2 3.5h7.6v5H2.2z"/><path d="M6 3.5v5"/><path d="M2 3l-1.2-1.2"/><path d="M10 3l1.2-1.2"/></svg>
-            </span>Back
-          </button>
-          <button class="toolbar-button" data-view-action="left" type="button">
-            <span class="toolbar-icon" aria-hidden="true">
-              <svg viewBox="0 0 12 12"><path d="M3.8 2.2v7.6h5V2.2z"/><path d="M3.8 6h5"/><path d="M3.2 1.5v9"/></svg>
-            </span>Left
-          </button>
-          <button class="toolbar-button" data-view-action="right" type="button">
-            <span class="toolbar-icon" aria-hidden="true">
-              <svg viewBox="0 0 12 12"><path d="M3.2 2.2v7.6h5V2.2z"/><path d="M3.2 6h5"/><path d="M8.8 1.5v9"/></svg>
-            </span>Right
-          </button>
-        </div>
-        <div class="toolbar-tip" id="toolbarTip">Toolbar is wired for camera actions and future element picking bridge.</div>
-      </div>
       <div class="stage">
         <div class="viewer-wrap">
           <div id="viewport" tabindex="-1"></div>
@@ -1457,6 +1415,7 @@ class IfcViewerPanel(
     let selectionOverlayGroup = null;
     let _persistedHighlight = null; // true when element is highlighted (worker holds persistent state)
     let _currentSelection = null;   // {{ modelId, ids, modelIdMap }} — last successfully highlighted selection
+    const _transparentSelectionKeys = new Set(); // "modelId:localId" keys currently forced to 40% opacity
     let _cameraStopTimer = null;    // debounce timer to re-apply highlight after camera stops
     let _highlightKeepAliveId = null; // setInterval id for periodic highlight refresh
 
@@ -1506,9 +1465,11 @@ class IfcViewerPanel(
       for (const button of viewButtons) {{
         button.disabled = !enabled;
       }}
-      toolbarTip.textContent = enabled
-        ? "Toolbar is active. Camera actions work now; element picking bridge is ready for the next step."
-        : "Toolbar is waiting for IFC load.";
+      if (toolbarTip) {{
+        toolbarTip.textContent = enabled
+          ? "Toolbar is active. Camera actions work now; element picking bridge is ready for the next step."
+          : "Toolbar is waiting for IFC load.";
+      }}
     }}
 
     function setOverlay(title, body, visible = true) {{
@@ -1820,6 +1781,32 @@ class IfcViewerPanel(
       }};
     }}
 
+    function setGridVisible(visible) {{
+      const app = window.__thatOpen;
+      const world = app?.world;
+      if (!app || !world) {{
+        return false;
+      }}
+      try {{
+        const gridsManager = app.components?.get?.(OBC.Grids);
+        const grid = gridsManager?.list?.get?.(world) ?? gridsManager?.get?.(world) ?? null;
+        if (grid) {{
+          if ("visible" in grid) {{
+            grid.visible = visible;
+            return true;
+          }}
+          if (grid.three && "visible" in grid.three) {{
+            grid.three.visible = visible;
+            return true;
+          }}
+        }}
+        console.warn("Grid visibility toggle: no direct visibility API found on grid instance", grid);
+      }} catch (error) {{
+        console.warn("Grid visibility toggle failed", error);
+      }}
+      return false;
+    }}
+
     function startHighlightKeepAlive() {{
       return;
     }}
@@ -2088,12 +2075,70 @@ class IfcViewerPanel(
       return true;
     }}
 
+    async function setSelectionOpacity(app, resolved, opacityValue) {{
+      const fragments = app?.fragments;
+      if (!fragments || !resolved) {{
+        return false;
+      }}
+      const normalized = normalizeModelIdMap(resolved.modelIdMap);
+      let handled = false;
+      for (const [modelId, ids] of Object.entries(normalized)) {{
+        const model = fragments.list?.get(modelId);
+        if (!model) {{
+          continue;
+        }}
+        if (typeof model.setOpacity === "function") {{
+          await model.setOpacity(ids, opacityValue);
+          handled = true;
+          continue;
+        }}
+        if (typeof model.resetOpacity === "function" && opacityValue >= 1) {{
+          await model.resetOpacity(ids);
+          handled = true;
+          continue;
+        }}
+      }}
+      if (handled && fragments.core && typeof fragments.core.update === "function") {{
+        await fragments.core.update(true);
+      }}
+      return handled;
+    }}
+
+    async function toggleSelectionTransparency(app, resolved) {{
+      const normalized = normalizeModelIdMap(resolved?.modelIdMap);
+      const keys = [];
+      for (const [modelId, ids] of Object.entries(normalized)) {{
+        for (const id of ids) {{
+          keys.push(`${{modelId}}:${{id}}`);
+        }}
+      }}
+      if (!keys.length) {{
+        return false;
+      }}
+      const makeTransparent = !keys.every((key) => _transparentSelectionKeys.has(key));
+      const success = await setSelectionOpacity(app, resolved, makeTransparent ? 0.4 : 1);
+      if (!success) {{
+        return false;
+      }}
+      for (const key of keys) {{
+        if (makeTransparent) {{
+          _transparentSelectionKeys.add(key);
+        }} else {{
+          _transparentSelectionKeys.delete(key);
+        }}
+      }}
+      return true;
+    }}
+
     function visibilityActionLabel(action, count) {{
       if (action === "hide") {{
         return `Hidden: ${{count}} elements`;
       }}
       if (action === "isolate") {{
         return `Isolated: ${{count}} elements`;
+      }}
+      if (action === "transparent") {{
+        return `Transparency toggled: ${{count}} elements`;
       }}
       return "All elements visible";
     }}
@@ -2155,6 +2200,8 @@ class IfcViewerPanel(
           success = await hideSelectionWithFallback(app, resolved);
         }} else if (action === "isolate") {{
           success = await isolateSelectionWithFallback(app, resolved);
+        }} else if (action === "transparent") {{
+          success = await toggleSelectionTransparency(app, resolved);
         }} else {{
           throw new Error(`Unsupported visibility action: ${{action}}`);
         }}
@@ -2165,7 +2212,13 @@ class IfcViewerPanel(
           return false;
         }}
         const message = visibilityActionLabel(action, count);
-        setOverlay(message, action === "hide" ? "Selected elements are now hidden." : "Only the requested elements are visible.", true);
+        let overlayBody = "Only the requested elements are visible.";
+        if (action === "hide") {{
+          overlayBody = "Selected elements are now hidden.";
+        }} else if (action === "transparent") {{
+          overlayBody = "Selected elements' transparency was toggled.";
+        }}
+        setOverlay(message, overlayBody, true);
         reportVisibilityAction({{ ok: true, action, count, message }});
         if (app.fragments?.core && typeof app.fragments.core.update === "function") {{
           await app.fragments.core.update(true);
@@ -2958,6 +3011,7 @@ class IfcViewerPanel(
       hide: (selection) => applyVisibilityAction("hide", selection),
       isolate: (selection) => applyVisibilityAction("isolate", selection),
       showAll: (selection) => applyVisibilityAction("showAll", selection),
+      transparent: (selection) => applyVisibilityAction("transparent", selection),
     }};
 
     window.__thatOpenBridge = {{
@@ -2965,6 +3019,7 @@ class IfcViewerPanel(
       reportToolbarAction,
       reportVisibilityAction,
       applyCameraPreset,
+      setGridVisible,
     }};
 
     function normalizeProgress(progress) {{
@@ -3253,6 +3308,7 @@ class IfcViewerPanel(
       }}
 
       window.__thatOpen = {{ components, world, fragments, ifcLoader }};
+      setGridVisible(false);
       return window.__thatOpen;
     }}
 

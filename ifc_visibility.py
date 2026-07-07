@@ -49,6 +49,11 @@ def collect_structure_selection_ids(
 
         add_children(entity_id)
         return result or [entity_id]
+    if selection_mode != "element":
+        assembly_parent = index.assembly_parent_by_child.get(entity_id)
+        if assembly_parent is not None:
+            result = index._assembly_selection_ids(assembly_parent)
+            return result or [entity_id]
     if selection_mode == "element" and kind not in SPATIAL_TYPES:
         return [entity_id]
 
