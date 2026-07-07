@@ -4096,7 +4096,7 @@ class MainWindow(
         )
 
     def _run_worker(self, worker: QObject, on_done, on_failed) -> None:
-        if self.worker_thread is not None and self.worker_thread.isRunning():
+        if self.worker_thread is not None:
             return
         thread = QThread(self)
         worker.moveToThread(thread)
@@ -4104,11 +4104,17 @@ class MainWindow(
             worker.log.connect(self._append)
         if hasattr(worker, "progress"):
             worker.progress.connect(self._set_progress)
-        worker.finished.connect(lambda msg: on_done(msg))
         worker.finished.connect(thread.quit)
-        worker.failed.connect(lambda msg: on_failed(msg))
+        worker.finished.connect(lambda msg: on_done(msg))
         worker.failed.connect(thread.quit)
+        worker.failed.connect(lambda msg: on_failed(msg))
         thread.started.connect(worker.run)
+
+        def _on_thread_finished() -> None:
+            self.worker_thread = None
+            self.worker_obj = None
+
+        thread.finished.connect(_on_thread_finished)
         thread.finished.connect(thread.deleteLater)
         self.worker_thread = thread
         self.worker_obj = worker
