@@ -60,7 +60,14 @@ Responsibilities:
 - `main_window_visible_psets_mixin.py` - the "Visible Psets in IFC" tree.
 - `main_window_excel_mixin.py` - the Excel Export/Import tab.
 
-`IfcViewerPanel` remains a single large class inside `process_ifc_qt.py`; its split into mixins is a separate, higher-risk future step (feedback-loop protections in selection sync require careful manual QA before being reorganized).
+`IfcViewerPanel` is likewise assembled from mixins via multiple inheritance (`class IfcViewerPanel(ViewerPanelDetailsMixin, ViewerPanelTreeMixin, ViewerPanelBridgeMixin, ViewerPanelSelectionMixin, QWidget)`):
+
+- `viewer_panel_details_mixin.py` - Details panel (Properties/Location/Classification/Relations via `IfcRelationsIndexer`).
+- `viewer_panel_tree_mixin.py` - IFC structure tree (`QTreeWidget` build/style/lazy-load).
+- `viewer_panel_bridge_mixin.py` - WebEngine/QWebChannel glue (page lifecycle, toolbar/visibility actions, JS runner).
+- `viewer_panel_selection_mixin.py` - selection synchronization between viewer clicks, tree clicks and checkboxes; owns the feedback-loop protections from `docs/DECISIONS.md` (echo window on viewer-origin clicks, silent mode for tree-origin sync, checkbox selection kept isolated from the active row/Details panel). Extracted last and verified with manual QA on a real model per `docs/qa/REAL_IFC_VALIDATION_RESULT_001_VIEWER_QA.md` before being considered stable.
+
+`IfcViewerPanel` itself keeps `__init__`, `_build_ui`, preview loading/refresh orchestration (`refresh_preview`, `_load_structure_async`, `shutdown`), and `_render_html` - a ~2500-line f-string JS/HTML template for the embedded viewer, left untouched since it is not Python control-flow logic.
 
 ### 2.2 Core processing pipeline
 
