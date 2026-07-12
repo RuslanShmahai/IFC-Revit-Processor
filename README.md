@@ -26,8 +26,8 @@ Revit IFC export
 - Removal of noisy groups, redundant relations, unwanted Psets and unwanted parameters.
 - Normalization of common fields such as ObjectType, Pset_Common and Manufacturer Information.
 - Excel export/import for controlled BIM data editing.
-- Native viewer-process with deferred 3D preview for visual validation, plus legacy embedded fallback.
-- IFC structure tree with selection sync and properties panel.
+- Native viewer-process with full-model streaming 3D geometry, click-to-select, and selection/visibility (Hide/Isolate/Show All/Transparent) for visual validation, plus legacy embedded fallback.
+- IFC structure tree with selection sync, checkbox multi-selection, and properties panel.
 - Portable desktop build for end users.
 
 ## Target users

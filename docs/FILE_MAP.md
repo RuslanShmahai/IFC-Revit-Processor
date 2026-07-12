@@ -8,7 +8,9 @@ This document maps the real project files by responsibility.
 |---|---|
 | `process_ifc_qt.py` | Thin Qt launcher and compatibility wrapper that re-exports the UI entrypoint. |
 | `process_ifc_qt_app.py` | Main Qt desktop application implementation. Contains the primary UI, embedded viewer shell, selection sync, worker orchestration, and Excel entry points. |
-| `native_viewer_app.py` | Native viewer-process entrypoint for structure-first loading, snapshot display, and IPC handling. |
+| `native_viewer_app.py` | Native viewer-process entrypoint: structure tree (checkboxes, Ctrl-Shift multi-select), full-model streaming 3D geometry, click-to-select, selection/visibility (Hide/Isolate/Show All/Transparent), and IPC handling. |
+| `native_geometry_stream.py` | Streaming `ifcopenshell.geom.iterator`-based full-model geometry extraction, per-IFC-type grouping, binary chunk serialization for the native viewer's JS scene. |
+| `native_geometry.py` | Single-entity focus/capped preview geometry extraction (older, narrower path - used for the "focus one element" case, not the full-model load). |
 | `viewer_ipc.py` | JSON-lines IPC helper and QProcess controller for the native viewer-process. |
 | `process_ifc.py` | Core IFC processing engine. Reads STEP text, applies the 14-step pipeline, and writes output IFC. |
 | `open_ifc_ui.bat` | Development fallback launcher for the UI. |
@@ -26,7 +28,7 @@ This document maps the real project files by responsibility.
 
 | Path | Role |
 |---|---|
-| `process_ifc_ui.py` | Legacy Tkinter UI and shared step definitions. Still usable as a fallback, but not the primary application. |
+| `process_ifc_ui.py` | Shared pipeline paths, `STEP_DEFS` and script loaders reused by `process_ifc_qt_app.py`/`qt_workers.py`/`workspace_server.py`. The legacy Tkinter UI it used to host was removed as dead code; the pre-cleanup version is preserved in git history (commit `477d2f7`). |
 | `process_ifc_v5.py` | Historical pipeline variant. Treat as legacy/reference only. |
 | `process_ifc_v6.py` | Historical pipeline variant. Treat as legacy/reference only. |
 

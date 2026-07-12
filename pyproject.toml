@@ -38,6 +38,7 @@ py-modules = [
     "main_window_steps_mixin",
     "main_window_visible_psets_mixin",
     "native_geometry",
+    "native_geometry_stream",
     "native_viewer_app",
     "processing_report",
     "process_ifc",

@@ -51,7 +51,8 @@ Responsibilities:
 - `ifc_visibility.py` - selection/visibility id resolution helpers used when syncing tree, checkbox and viewer selections.
 - `viewer_web.py` - `ViewerBridge` (QWebChannel JS<->Python bridge) and `ViewerWebPage` (console message capture).
 - `viewer_ipc.py` - `NativeViewerController` and JSON-lines helpers for the separate native viewer-process.
-- `native_viewer_app.py` - structure-first native viewer window with deferred 3D preview.
+- `native_viewer_app.py` - native viewer-process window: structure tree with checkboxes/Ctrl-Shift multi-select, full-model streaming 3D geometry (via `native_geometry_stream.py`), click-to-select, and real selection/visibility (Hide/Isolate/Show All/Transparent) - see §2.7 below for its own internal architecture.
+- `native_geometry_stream.py` - streaming `ifcopenshell.geom.iterator`-based full-model geometry extraction, per-IFC-type grouping, binary chunk serialization for transfer to the native viewer's JS scene.
 - `workspace_server.py` - `WorkspaceFileServer` and the `WORKSPACE_SERVER` singleton that serves local files to the embedded WebEngine viewer.
 - `qt_workers.py` - background `QObject` workers (`ProcessingWorker`, `ExcelScanWorker`, `ExcelExportWorker`, `ExcelImportWorker`, `StructureIndexWorker`) plus `available_scripts()`/`load_xlsx_importer()`.
 
@@ -180,6 +181,45 @@ Responsibilities:
 - cache IFC structure snapshots for the tree;
 - reduce repeated viewer-side data reads;
 - provide lightweight structure data for the UI.
+
+### 2.7 Native viewer (Step 1/2 done, see `docs/DECISIONS.md` #14/#17/#18)
+
+Separate `QProcess` subprocess (`native_viewer_app.py`), speaking JSON-lines IPC with the host via `viewer_ipc.py`. Deliberately process-isolated from the host, protecting the rest of the app from IfcOpenShell/OpenCASCADE crashes on malformed geometry - do not casually give this up for cosmetic single-window embedding.
+
+Geometry loading flow:
+
+```text
+IFC file
+  -> native_geometry_stream.stream_geometry() (ifcopenshell.geom.iterator,
+     hybrid-cgal-simple-opencascade kernel, per-IFC-type grouping)
+  -> binary chunks written to a per-session cache dir, served over a local
+     HTTP server (WorkspaceFileServer, own instance per process)
+  -> JS scene fetch()es each chunk, accumulates one merged
+     THREE.BufferGeometry per IFC type (not per element)
+  -> Z-up -> Y-up rotation, convert-back-units for real-world scale,
+     logarithmicDepthBuffer + adaptive near/far clipping
+```
+
+Selection/visibility flow:
+
+```text
+Tree click / checkbox toggle / 3D raycast hit
+  -> collect_structure_selection_ids() (ifc_visibility.py, reused unchanged,
+     assembly-aware expansion)
+  -> _apply_selection(ids) (tree highlight, Details for the active row only,
+     geometry_preview.set_selection(ids))
+  -> JS __setSelection/__setVisibility -> per-type geometry.groups rebuilt
+     from entityRanges (Step 1 scaffolding) + a small multi-material array
+     (normal/selected/transparent/hidden) - no vertex/index buffer rebuild
+```
+
+Click-to-select: a `THREE.Raycaster` on `pointerdown`/`pointerup` (with a movement threshold to distinguish a click from an `OrbitControls` drag) resolves a hit's `faceIndex` to an `entityId` via binary search over the hit mesh's `entityRanges`, then reports back to Python through `ViewerBridge`/`QWebChannel` (reused unchanged from `viewer_web.py`, the same pattern the legacy viewer uses).
+
+Selection highlight is a flat, solid color (`#00d5ff`), matching the legacy viewer's own selection material exactly - not a tint over the element's type color.
+
+The native viewer's own structure tree is a second, independent tree from the host's `IfcViewerPanel` tree - it has its own checkboxes and Qt `ExtendedSelection`-based Ctrl/Shift multi-select (not a port of the legacy tree's anchor-based logic, which exists to handle lazy tree population that the native tree doesn't have) and its own `blockSignals()`-guarded programmatic-mutation pattern instead of the legacy viewer's time-boxed echo-window (the native tree has only one signal-emitting widget, so blocking signals at the mutation source is sufficient - see `docs/DECISIONS.md` #18 for the full reasoning). Any operation that can touch a large fraction of a ~24,550-node real tree (checkbox cascade, full-tree scans) yields to the Qt event loop periodically to avoid tripping Windows' `ApplicationHang` watchdog; tree column widths are fixed/`Interactive`, not `ResizeToContents` (which would recompute per-row-insert at that scale).
+
+Visibility action buttons (Hide/Isolate/Show All/Transparent) live only on the host side, dispatched over IPC (`NativeViewerController.set_visibility`) - the native window itself has no local visibility UI by design.
 
 ## 3. Data flow: processing
 
@@ -379,9 +419,9 @@ To display Pset data:
 
 ## 11. Constraints
 
-- Current architecture uses manual STEP parsing and regex/string processing.
-- No IfcOpenShell dependency in current design.
-- This limits schema-level safety and requires strong test coverage.
+- The core cleanup pipeline (`process_ifc.py`) uses manual STEP parsing and regex/string processing - this does not change, see `docs/DECISIONS.md` #3/#14.
+- `ifcopenshell` is an approved dependency, but scoped specifically to the native viewer's geometry/editing code path (§2.7) - it is not used by the core pipeline's parsing/writing.
+- Manual STEP parsing limits schema-level safety and requires strong test coverage.
 - IFC2x3/IFC4 differences must be handled conservatively.
 - Revit export behavior may vary by exporter version and project setup.
 

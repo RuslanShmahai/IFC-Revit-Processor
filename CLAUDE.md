@@ -44,7 +44,7 @@ D:\CODEX-IFC\
 - Python.
 - PySide6 / Qt / QSS.
 - Manual IFC STEP parsing for the core cleanup pipeline (`process_ifc.py`); this does NOT change - see `docs/DECISIONS.md` #3 and #14.
-- `ifcopenshell` (>=0.8.5) is now an approved dependency, scoped specifically to the native viewer's geometry/editing code path (`native_viewer_app.py`, `native_geometry.py`, `viewer_ipc.py`) - not a replacement for the pipeline's STEP parsing.
+- `ifcopenshell` (>=0.8.5) is now an approved dependency, scoped specifically to the native viewer's geometry/editing code path (`native_viewer_app.py`, `native_geometry.py`, `native_geometry_stream.py`, `viewer_ipc.py`) - not a replacement for the pipeline's STEP parsing.
 - Local Excel export/import scripts.
 - Two 3D viewer implementations during the transition: the embedded That Open / Fragments viewer (legacy, being phased out) and the native IfcOpenShell-based viewer process (target, see `docs/DECISIONS.md` #14).
 
@@ -54,7 +54,7 @@ D:\CODEX-IFC\
 2. Keep the 14-step processing pipeline predictable.
 3. Strengthen Pset and parameter visibility controls.
 4. Stabilize Excel export/import around STEP ID and blank-cell semantics.
-5. Build out the native viewer: full-model geometry loading at scale, then selection/visibility parity with the legacy viewer, then live editing (attributes/Psets, structural relationships) - see `docs/DECISIONS.md` #14 for the phased plan.
+5. Build out the native viewer: full-model geometry loading at scale (done, Step 1) and selection/visibility parity with the legacy viewer (done, Step 2 - multi-id selection, real Hide/Isolate/Show All/Transparent, click-to-select, tree checkboxes/Ctrl-Shift, all confirmed on the real ~388 MB validation model) are complete; live editing (attributes/Psets, structural relationships) is next - see `docs/DECISIONS.md` #14/#18 for the phased plan and implementation history.
 6. Preserve Trimble Connect compatibility.
 7. Keep multi-IFC, BCF and IDS validation sequenced strictly after native-viewer parity + editing is proven - do not start design work on them yet.
 
@@ -121,13 +121,33 @@ Do not reorder or remove these steps unless the task explicitly requires it and 
 - The `Transparent` visibility action is cosmetic only: the underlying library does not expose a way to disable depth-write for faded elements through its public API, so a transparent element still fully occludes geometry behind it. Use `Hide` when the goal is to see what is behind/inside an element, not `Transparent`.
 - Fine, dense geometry (e.g. reinforcement mesh) may not render at large camera distances due to the library's built-in LOD system; this is expected performance behavior, not a bug - it reappears when zooming in.
 
-## Native viewer rules (see `docs/DECISIONS.md` #14 for the full decision record)
+## Native viewer rules (see `docs/DECISIONS.md` #14/#17/#18 for the full decision record)
 
-- Do not reimplement the legacy viewer's selection state machine from scratch for the native viewer - port the renderer-agnostic Python logic (echo-window feedback-loop protection, active-row/checkbox-basket separation, Ctrl/Shift multi-select, assembly-aware expansion) via a shared module.
+Geometry pipeline (Step 1, done):
+
+- Full-model streaming geometry, not a capped preview - `native_geometry_stream.py` uses `ifcopenshell.geom.iterator` with `geometry_library="hybrid-cgal-simple-opencascade"` (~23.6x faster than the default `opencascade` kernel on the real validation model). Never combine `cache-shapes=True` with `num_threads>1` - confirmed segfault.
+- Binary chunk transfer over a local HTTP server (`WorkspaceFileServer`), not JSON via `runJavaScript` - required at this vertex/triangle scale.
+- The `QWebEngineView` page's base URL must be same-origin/scheme as the chunk HTTP server (mixed-content blocking silently drops every `fetch()` otherwise, with no visible error on the Python side).
+- IFC geometry is Z-up; the Three.js scene is Y-up - rotate the loaded-geometry group (not the scene/grid/camera) by `-90°` around X. Also apply `convert-back-units` in `ifcopenshell.geom.settings()` so geometry is in real-world meters, matching the scene's grid/camera scale.
+- `logarithmicDepthBuffer: true` on the renderer + adaptive near/far clipping (ported from the legacy viewer's z-fighting fix) - do not remove.
+
+Selection/visibility (Step 2, done):
+
+- Do not reimplement the legacy viewer's selection state machine from scratch - reuse `ifc_visibility.collect_structure_selection_ids`/`resolve_visibility_target_ids` unchanged (pure Python, no port needed) for assembly-aware expansion. The native viewer's own tree UX (checkboxes, Ctrl/Shift multi-select) does NOT need to port the legacy tree's anchor-based multi-click logic or its time-boxed echo-window - the native tree isn't lazily populated and has only one signal-emitting widget, so Qt's own `ExtendedSelection` and `blockSignals()`-guarded programmatic mutations are simpler and sufficient; see `docs/DECISIONS.md` #18 for why this deviation is deliberate, not an oversight.
+- Selection/visibility state renders via `THREE.BufferGeometry.groups` + a small per-type multi-material array (`entityRanges`, index-buffer offset/length pairs from Step 1, map directly to `geometry.addGroup()`), not per-entity meshes - keeps draw-call count low. Use the single-material "fast path" (no groups) whenever nothing in a type has non-normal state; only switch a type to the heavier multi-material form when something in it is actually selected/hidden/transparent.
+- Selection highlight is a **flat, solid, opaque color** (`#00d5ff`, matching the legacy viewer's `makeSelectionMaterial()` exactly) - do not tint/blend with the element's own type color, selection must look identical regardless of underlying IFC type.
+- Click-to-select uses a `THREE.Raycaster` bound to `pointerdown`/`pointerup` with a movement threshold (NOT a plain `'click'` listener - `'click'` also fires at the end of every `OrbitControls` drag, causing spurious selects on every camera pan/orbit). Reuse `ViewerBridge`/`QWebChannel` from `viewer_web.py` unchanged for the JS->Python report, same pattern as the legacy viewer.
+- Any synchronous Qt tree operation that can touch a large fraction of the tree (checkbox cascade, full-tree scans) must yield to the event loop periodically (`QApplication.processEvents()` every ~500 items) - an uninterrupted large-subtree operation on the real ~24,550-node model can trip Windows' `ApplicationHang` watchdog. Set explicit, fixed tree column widths (`Interactive` resize mode) - never `ResizeToContents` on a large tree, it recomputes on every row insert.
+- `animate()`'s render loop is on-demand (a `needsRender` flag set by `controls`' `'change'` event), not unconditional-every-frame - and gated by a time-based circuit breaker since `OrbitControls`' damping can fail to converge to exactly zero and fire `'change'` forever after any real camera gesture, otherwise defeating the on-demand gate silently. Don't trust `'change'`'s own convergence detection for anything time-sensitive.
+
+Live editing (Step 3, not started):
+
 - Do not build a second, parallel IFC-mutation mechanism for live editing - reuse `IfcProcessor.modify()`/`add()`/`delete()`/`write()` and the Excel-import mutation patterns (`_set_single_value`, `_set_product_field`, `rewrite_last_list`).
 - Do not diverge editing's protected-field/clear-semantics rules from `docs/EXCEL_CONTRACT.md` - extract a shared policy.
 - Editing is session-of-edits-in-memory + explicit Save, not per-edit file rewrite (`IfcProcessor.write()` reconstructs the whole file).
-- Full-model geometry loading (not a capped preview) is required; validate throughput/memory with a real large model (~388 MB / ~3.6M entities) before committing to a streaming architecture.
+
+General:
+
 - Do not casually give up the native viewer's process isolation (a deliberate crash-safety property against IfcOpenShell/OpenCASCADE crashes) to achieve cosmetic single-window embedding.
 
 ## Do not do

@@ -30,13 +30,15 @@ python process_ifc_qt.py
 
 This is the main application entry point.
 
-## Run the legacy UI
+## Run the native viewer standalone
 
 ```powershell
-python process_ifc_ui.py
+python native_viewer_app.py --path "path\to\model.ifc"
 ```
 
-Use this only as fallback or when investigating shared legacy step definitions.
+Useful for debugging the native viewer in isolation (outside the host app's `QProcess` management) - any Python traceback or native crash shows directly in this terminal. Add `--ipc` to also accept JSON-lines commands on stdin, matching how the host actually drives it.
+
+`process_ifc_ui.py` is not a standalone entry point - it only holds shared pipeline paths, `STEP_DEFS` and script loaders imported by `process_ifc_qt_app.py`/`qt_workers.py`/`workspace_server.py`. The legacy Tkinter UI it used to host was removed; see `docs/DECISIONS.md` and git history (commit `477d2f7`) if you need the old version.
 
 ## Run the core processor
 

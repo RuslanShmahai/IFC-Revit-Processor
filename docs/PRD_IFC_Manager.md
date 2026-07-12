@@ -134,9 +134,9 @@ MEP profiles are later scope and should not drive MVP decisions.
 | Viewer | Tree-viewer selection sync | Done | P0 | Preserve feedback-loop protections; must be ported to the native viewer, not reimplemented. |
 | Viewer | BIMVision-like row vs checkbox behavior | Done | P0 | Active row and multi-selection basket stay separate. |
 | Viewer | Properties panel with Psets | Done/Partial | P0 | Requires `IfcRelationsIndexer` (legacy) / `IfcStructureIndex` (native). |
-| Viewer | Hide / Isolate / Show all / Transparent | Done (legacy) / Planned (native) | P0 | Native viewer's `set_visibility` is currently a stub - implementation is the Phase-1 native-viewer priority. |
-| Viewer | Native viewer: full-model loading at scale | Planned | P0 | Target validation case: ~388 MB / ~3.6M-entity real model. Highest-risk item; see `docs/DECISIONS.md`. |
-| Viewer | Native viewer: selection/visibility parity with legacy viewer | Planned | P0 | Port renderer-agnostic Python state machine (echo-window, checkbox basket, Ctrl/Shift multi-select) rather than reimplementing. |
+| Viewer | Hide / Isolate / Show all / Transparent | Done | P0 | Implemented for both viewers - native viewer's `set_visibility` now acts on the 3D scene via per-type draw-groups (host-driven, no local buttons in the native window by design). |
+| Viewer | Native viewer: full-model loading at scale | Done | P0 | Confirmed on the real ~388 MB / 24,292-element validation model - streaming geometry, correct orientation/scale. See `docs/DECISIONS.md` #14/#17. |
+| Viewer | Native viewer: selection/visibility parity with legacy viewer | Done | P0 | Multi-id selection, real Hide/Isolate/Show All/Transparent, click-to-select (raycaster), tree checkboxes/Ctrl-Shift multi-select - reuses `ifc_visibility.py`'s renderer-agnostic id-expansion unchanged; echo-window and anchor-based multi-select were deliberately NOT ported (simpler mechanisms sufficient for the native tree's architecture). Confirmed stable on the real validation model after fixing a tree-selection regression, a checkbox-cascade hang, and an idle-state render flicker. See `docs/DECISIONS.md` #18. |
 | Viewer | Native viewer: attribute/Pset live editing | Planned | P1 | Session-of-edits + explicit Save, reusing `IfcProcessor.modify()`/Excel-import patterns; must respect `EXCEL_CONTRACT.md` protected-field rules. |
 | Viewer | Native viewer: structural editing (reassign storey, assembly grouping/regrouping) | Planned | P1 | Reuses `reassign_storeys()`/`create_assemblies()` mechanics from `process_ifc.py`. |
 | Viewer | Native viewer becomes primary; legacy viewer retired | Planned | P2 | Only after native viewer reaches parity + editing is proven stable. |
@@ -315,12 +315,12 @@ Multi-IFC sessions, BCF and IDS validation are no longer permanent MVP exclusion
 - Finalize Excel contract v1.
 - Validate output in Trimble Connect.
 
-### Stage 2 - Native viewer: navigation, selection, visibility
+### Stage 2 - Native viewer: navigation, selection, visibility (done)
 
-- Spike: measure `ifcopenshell.geom.iterator` throughput/memory on a real large model (~388 MB / ~3.6M entities) - gates the rest of this stage.
-- Streaming geometry pipeline for full-model loading (native viewer), replacing the current element-capped preview.
-- Port the legacy viewer's proven Python-side selection state machine (echo-window feedback-loop protection, active-row/checkbox-basket separation, Ctrl/Shift multi-select, assembly-aware expansion) to drive the native viewer over its IPC protocol.
-- Implement `Hide` / `Isolate` / `Show all` / `Transparent` for real in the native viewer (currently a stub).
+- Spike: measured `ifcopenshell.geom.iterator` throughput/memory on the real ~388 MB / ~3.6M-entity validation model - `hybrid-cgal-simple-opencascade` kernel, ~25s full extraction.
+- Streaming geometry pipeline for full-model loading (native viewer), replacing the old element-capped preview - confirmed on the real model.
+- Reused `ifc_visibility.py`'s renderer-agnostic assembly-aware id-expansion unchanged to drive the native viewer's selection; the legacy tree's echo-window and anchor-based multi-select were deliberately not ported (the native tree's simpler, non-lazy architecture doesn't need them - see `docs/DECISIONS.md` #18).
+- Implemented `Hide` / `Isolate` / `Show all` / `Transparent` for real in the native viewer, plus click-to-select and tree checkboxes/Ctrl-Shift multi-select.
 
 ### Stage 3 - Native viewer: live editing
 
