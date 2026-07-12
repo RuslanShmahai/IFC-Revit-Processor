@@ -32,7 +32,14 @@ This file defines current implementation priorities. It prevents the roadmap fro
 | Viewer | Fix grid default-visibility toggle | Done | Wrong API (`grid.visible`) and wrong lookup key (`world` vs `world.uuid`). See `DECISIONS.md` #11. Manually confirmed fixed. |
 | Viewer | Ctrl+click / Shift+click multi-selection in structure tree | Done | Explorer-style, independent from checkbox basket. |
 | QA | Add processing/export/import reports | Partial | Minimal Excel import JSON/MD report exists; minimal Excel export JSON/MD report exists; Qt processing worker writes `.report.json` and `.report.md`; existing `.report.txt` is preserved; UI report summary / in-app report viewer still need consistency. |
-| Build | Keep portable build reproducible | In progress | `build_portable.ps1 -Clean`; VERIFY on a clean target machine. |
+| Build | Keep portable build reproducible | In progress | `build_portable.ps1 -Clean`; VERIFY on a clean target machine. Native viewer adds `ifcopenshell`/`shapely`/`lark`/`isodate` as new bundled deps. |
+| Viewer | Native viewer: spike `ifcopenshell.geom.iterator` throughput/memory on a real ~388 MB / ~3.6M-entity model | Done | Default `opencascade` kernel: ~600s. `hybrid-cgal-simple-opencascade` kernel: ~25s for the same 24,292 elements - use this kernel explicitly. `cache-shapes=True` + multithreading segfaults, avoid. See `DECISIONS.md` #14 spike result. |
+| Viewer | Native viewer: streaming full-model geometry pipeline | Done - confirmed on real model | `native_geometry_stream.py` (extraction+grouping+binary serialization), `native_viewer_app.py` (HTTP-served streaming worker), `_make_html()` (fetch+ArrayBuffer JS parser, merged per-type geometry, logarithmicDepthBuffer, Z-up->Y-up rotation, real-world scale via `convert-back-units`, type-based glass transparency approximation). End-to-end manual QA on real 388 MB model (`Кіпр_1_Р_АР_High.ifc`, 24,292 elements) confirmed full load, correct orientation/scale, glass rendering translucent. Not yet storey-ordered (type-ordered only) - deferred, extraction is already fast enough that this optimization wasn't necessary for Step 1. Known gap: glass transparency is IFC-type-based (`IFCWINDOW`), not real per-element material/style - future work if this proves insufficient. |
+| Viewer | Native viewer: port selection/visibility state machine from legacy viewer | Done - pending manual visual QA | `ifc_visibility.collect_structure_selection_ids` reused unchanged for assembly-aware expansion; checkbox basket + Ctrl/Shift multi-select reimplemented natively (Qt `ExtendedSelection` + a small ported tri-state cascade from `viewer_panel_tree_mixin.py`), not ported line-for-line - see `DECISIONS.md` #18 for why. Echo-window replaced with `blockSignals()` guards at the single tree widget's programmatic-mutation points, not the legacy time-window mechanism - see `DECISIONS.md` #18. |
+| Viewer | Native viewer: implement real `set_visibility` (currently a stub) | Done - pending manual visual QA | `native_viewer_app.py` (`handle_command`, `GeometryPreviewWidget.set_visibility`) + `_make_html()`'s `__setVisibility`/`applyRenderState` (draw-groups over `entityRanges`, no buffer rebuild). Host stays the only actor with visibility UI (Hide/Isolate/Show All/Transparent) - native subprocess only executes. |
+| Viewer | Native viewer: full-list `set_selection` (currently only first id) | Done - pending manual visual QA | `native_viewer_app.py` (`_apply_selection` applies the full id list, not `ids[0]`). Fixed a real regression found in the same pass: selecting anything in the native tree used to call the old single-entity capped-preview reload path, destroying the fully-streamed model - see `DECISIONS.md` #18. |
+| Viewer | Native viewer: click-to-select in the 3D view | Done - pending manual visual QA | `THREE.Raycaster` + `entityRanges` binary search (Step 1 scaffolding) in `_make_html()`; `ViewerBridge`/`QWebChannel` reused unchanged from `viewer_web.py` to report back to Python. Click-to-deselect (empty-space click) included. |
+| Viewer | Native viewer: 3D view flickers/stutters at rest | Done - confirmed fixed | Root cause found via live Chrome DevTools Performance recording: `OrbitControls` damping (`enableDamping`) could fail to converge to exactly zero, keeping `'change'` (and thus render()) firing forever after any real camera gesture. Fixed with a time-based circuit breaker (`GESTURE_SETTLE_MS`, `native_viewer_app.py`'s `_make_html()`) that suppresses `'change'`-triggered renders once well past the last real pointer/wheel gesture. See `DECISIONS.md` #18. Not related to z-fighting/depth-buffer as originally suspected. Separately, FPS stutter during fast active rotation remains (expected real-time-rendering cost at ~24k elements, not a bug - not filed as a task). |
 
 ## P1 - Next
 
@@ -47,15 +54,26 @@ This file defines current implementation priorities. It prevents the roadmap fro
 | UX | Improve report visibility near output file | Todo | User should know what changed. |
 | Docs | Keep README short and docs separated by role | Done | Do not re-merge documents. |
 
+## P1 - Next
+
+| Area | Task | Status | Notes |
+|---|---|---|---|
+| Viewer | Native viewer: attribute/Pset live editing (session + explicit Save) | Todo | Reuse `IfcProcessor.modify()`/`add()` and Excel-import mutation patterns; see `DECISIONS.md` #14. |
+| Viewer | Native viewer: structural editing (reassign storey, assembly grouping/regrouping) | Todo | Reuse `reassign_storeys()`/`create_assemblies()` mechanics from `process_ifc.py`. |
+| Viewer | Native viewer: incremental `IfcStructureIndex` updates after edits | Todo | Avoid full snapshot rebuild per edit on large models. |
+| Docs | Shared edit-policy module (protected fields, clear semantics) reused by Excel import and native-viewer editing | Todo | Do not diverge into two rule sets; see `EXCEL_CONTRACT.md`. |
+
 ## P2 - Later
 
 | Area | Task | Status | Notes |
 |---|---|---|---|
 | Viewer | Coloring by parameter with legend | Later | Needs stable selection/properties first. |
-| Viewer | Multi-IFC session | Later | Do not mix with MVP. |
+| Viewer | Multi-IFC session | Later | Confirmed future scope (no longer permanently excluded) - sequenced after native viewer parity + editing. See `DECISIONS.md` #14. |
 | Viewer | Model comparison | Later | Depends on multi-IFC. |
-| Viewer | Structure-first loading for large models | Later | Only if performance requires it. |
-| Workflow | BCF issue workflow | Later | Separate layer over stable viewer. |
+| Viewer | Legacy embedded (That Open/Fragments) viewer retirement | Later | Only after native viewer reaches parity + editing is proven stable. |
+| Viewer | Cross-process native-viewer window embedding into main app window | Later | Deferred spike; process isolation is a deliberate crash-safety property, in tension with easy embedding. See `DECISIONS.md` #14. |
+| Workflow | BCF issue workflow | Later | Confirmed future scope - sequenced after native viewer parity + editing. See `DECISIONS.md` #14. |
+| Validation | IDS (Information Delivery Specification) validation | Later | Confirmed future scope, entirely new - sequenced after native viewer parity + editing. See `DECISIONS.md` #14. |
 | Platform | Cloud/SaaS workflow | Later | Not part of desktop MVP. |
 | Processing | Batch folder processing | Later | Explicitly out of first release. |
 

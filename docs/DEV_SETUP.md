@@ -10,23 +10,16 @@ Recommended environment:
 - Python 3.x.
 - PowerShell.
 - PySide6 / Qt.
-- openpyxl.
 - PyInstaller for portable builds.
 
 The project is designed as a desktop workflow, not a cloud service.
 
 ## Install dependencies
 
-If the repository has `requirements.txt`, use:
+Install the project in editable mode with dev extras:
 
 ```powershell
-python -m pip install -r requirements.txt
-```
-
-If there is no requirements file, install the known core dependencies:
-
-```powershell
-python -m pip install PySide6 openpyxl pyinstaller
+python -m pip install -e .[dev]
 ```
 
 ## Run the Qt desktop UI

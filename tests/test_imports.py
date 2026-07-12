@@ -10,6 +10,9 @@ import pytest
     [
         "process_ifc",
         "ifc_backend",
+        "native_geometry",
+        "viewer_ipc",
+        "native_viewer_app",
         "scripts.export_ifc_elements_to_xlsx",
         "scripts.import_ifc_elements_from_xlsx",
     ],

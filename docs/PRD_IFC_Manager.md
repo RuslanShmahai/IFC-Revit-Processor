@@ -10,7 +10,7 @@ Core positioning:
 Clean IFC. Reliable structure. Usable BIM data. Ready for coordination.
 ```
 
-The product is not positioned as a generic IFC viewer. The viewer is a validation workspace for checking the processed model.
+Historically the viewer was scoped as a validation-only workspace, not a generic IFC viewer. **This has changed (2026-07-09):** the product is now deliberately expanding the viewer into a full BIMVision-like navigation/selection/visibility surface with live IFC editing (attributes, Psets, spatial/assembly relationships), built on a native (IfcOpenShell-based) viewer process rather than the embedded That Open/Fragments JS viewer. Multi-IFC loading, BCF issue support and IDS validation are confirmed future scope (sequenced after the native viewer reaches navigation/selection/editing parity), not permanently excluded. See `docs/DECISIONS.md` for the decision record and `CLAUDE.md` for current agent-facing rules. The one-file cleanup pipeline (source IFC -> output IFC) remains the core, load-bearing workflow this expansion must not destabilize.
 
 ## 2. Problem
 
@@ -46,17 +46,27 @@ The MVP must focus on:
 
 ## 4. Non-goals for MVP
 
-- Full replacement of Revit, Trimble Connect, Solibri or authoring tools.
-- Geometry editing.
+- Full replacement of Revit or authoring tools for model creation.
+- Geometry/shape editing (moving, reshaping, or transforming 3D geometry). Attribute/Pset and structural-relationship editing (storey reassignment, assembly grouping) are IN scope - see §4.1.
 - Full IFC schema coverage for every vendor-specific case.
 - Cloud collaboration.
 - Project history database.
 - Batch processing of folders.
-- Multi-IFC sessions.
 - Model comparison.
-- BCF workflow.
 - Full multilingual UI.
 - AI-based validation.
+
+### 4.1 Confirmed future scope (no longer permanent non-goals)
+
+The following were previously listed as non-goals/Later items and are now confirmed target scope, sequenced after the native viewer reaches navigation/selection/visibility + editing parity with the legacy embedded viewer (see `docs/DECISIONS.md` for the full decision record):
+
+- Native (IfcOpenShell-based) 3D viewer as the primary/eventual sole viewer, replacing the embedded That Open/Fragments viewer.
+- Live attribute/Pset editing and structural-relationship editing (reassign storey, group/regroup into assembly) directly from the viewer, written back to IFC via an explicit Save action.
+- Multi-IFC session loading.
+- BCF issue workflow.
+- IDS (Information Delivery Specification) validation.
+
+These are intentionally NOT scoped for the current MVP cycle - they follow the phased plan in `docs/DECISIONS.md`, starting with proving the native viewer can load and navigate a full real-world model (target validation case: a ~388 MB / ~3.6M-entity architectural export) before editing and multi-model features are layered on.
 
 ## 5. Target users
 
@@ -120,16 +130,22 @@ MEP profiles are later scope and should not drive MVP decisions.
 | Excel | Export IFC data to XLSX | Partial | P0 | Needs stable contract and editable column styling. |
 | Excel | Import edited values from XLSX | Partial | P0 | Must match by `STEP ID`, never by row index. |
 | Excel | Create missing Psets/parameters during import | Later | P2 | TODO/VERIFY against current importer behavior; keep v1 conservative unless the contract explicitly allows creation. |
-| Viewer | Embedded That Open / Fragments viewer | Done | P0 | Validation layer. |
-| Viewer | Tree-viewer selection sync | Done | P0 | Preserve feedback-loop protections. |
+| Viewer | Embedded That Open / Fragments viewer (legacy) | Done | P0 | Being superseded by the native viewer; kept as fallback during transition. |
+| Viewer | Tree-viewer selection sync | Done | P0 | Preserve feedback-loop protections; must be ported to the native viewer, not reimplemented. |
 | Viewer | BIMVision-like row vs checkbox behavior | Done | P0 | Active row and multi-selection basket stay separate. |
-| Viewer | Properties panel with Psets | Done/Partial | P0 | Requires `IfcRelationsIndexer`. |
-| Viewer | Hide / Isolate / Show all | Planned | P1 | After viewer foundation is stable. |
-| Viewer | Stronger 3D selection feedback | Planned | P1 | Outline/material highlight. |
-| Viewer | Coloring by parameter with legend | Later | P2 | Do not mix into MVP. |
-| Viewer | Multi-IFC session | Later | P3 | Separate roadmap layer. |
-| Workflow | BCF integration | Later | P3 | Separate workflow extension. |
-| Build | Portable build | Done/Partial | P0 | Must include executable, assets, scripts and docs. |
+| Viewer | Properties panel with Psets | Done/Partial | P0 | Requires `IfcRelationsIndexer` (legacy) / `IfcStructureIndex` (native). |
+| Viewer | Hide / Isolate / Show all / Transparent | Done (legacy) / Planned (native) | P0 | Native viewer's `set_visibility` is currently a stub - implementation is the Phase-1 native-viewer priority. |
+| Viewer | Native viewer: full-model loading at scale | Planned | P0 | Target validation case: ~388 MB / ~3.6M-entity real model. Highest-risk item; see `docs/DECISIONS.md`. |
+| Viewer | Native viewer: selection/visibility parity with legacy viewer | Planned | P0 | Port renderer-agnostic Python state machine (echo-window, checkbox basket, Ctrl/Shift multi-select) rather than reimplementing. |
+| Viewer | Native viewer: attribute/Pset live editing | Planned | P1 | Session-of-edits + explicit Save, reusing `IfcProcessor.modify()`/Excel-import patterns; must respect `EXCEL_CONTRACT.md` protected-field rules. |
+| Viewer | Native viewer: structural editing (reassign storey, assembly grouping/regrouping) | Planned | P1 | Reuses `reassign_storeys()`/`create_assemblies()` mechanics from `process_ifc.py`. |
+| Viewer | Native viewer becomes primary; legacy viewer retired | Planned | P2 | Only after native viewer reaches parity + editing is proven stable. |
+| Viewer | Stronger 3D selection feedback | Planned | P2 | Outline/material highlight. |
+| Viewer | Coloring by parameter with legend | Later | P2 | Needs stable selection/properties first. |
+| Viewer | Multi-IFC session | Later | P2 | Confirmed future scope; sequenced after native viewer parity + editing (see §4.1). |
+| Workflow | BCF integration | Later | P2 | Confirmed future scope; sequenced after native viewer parity + editing (see §4.1). |
+| Validation | IDS (Information Delivery Specification) validation | Later | P2 | New scope, no existing framework; sequenced after native viewer parity + editing (see §4.1). |
+| Build | Portable build | Done/Partial | P0 | Must include executable, assets, scripts and docs. Native viewer adds `ifcopenshell`/`shapely`/`lark`/`isodate` as bundled dependencies - verify portable build size/reproducibility. |
 
 Status values:
 
@@ -282,11 +298,11 @@ MVP excludes:
 
 - batch folder processing;
 - model comparison;
-- multi-IFC sessions;
-- BCF;
 - cloud sharing;
-- geometry editing;
+- geometry/shape editing (as opposed to attribute/structural editing, which is in scope - see §4.1);
 - advanced rule profiles for every IFC class.
+
+Multi-IFC sessions, BCF and IDS validation are no longer permanent MVP exclusions (see §4.1) but are not part of the current work cycle either - they follow native-viewer navigation/selection/editing parity.
 
 ## 11. Roadmap
 
@@ -299,26 +315,30 @@ MVP excludes:
 - Finalize Excel contract v1.
 - Validate output in Trimble Connect.
 
-### Stage 2 - Viewer foundation
+### Stage 2 - Native viewer: navigation, selection, visibility
 
-- Improve 3D selection feedback.
-- Add isolate selected, hide selected and show all.
-- Improve large-model selection cache.
-- Make structure-first / load-3D flow if needed for performance.
+- Spike: measure `ifcopenshell.geom.iterator` throughput/memory on a real large model (~388 MB / ~3.6M entities) - gates the rest of this stage.
+- Streaming geometry pipeline for full-model loading (native viewer), replacing the current element-capped preview.
+- Port the legacy viewer's proven Python-side selection state machine (echo-window feedback-loop protection, active-row/checkbox-basket separation, Ctrl/Shift multi-select, assembly-aware expansion) to drive the native viewer over its IPC protocol.
+- Implement `Hide` / `Isolate` / `Show all` / `Transparent` for real in the native viewer (currently a stub).
 
-### Stage 3 - Data workflow extensions
+### Stage 3 - Native viewer: live editing
 
-- Parameter coloring with legend.
-- Better validation profiles.
-- Safer creation of missing Psets/parameters during import.
-- Data comparison between versions.
+- Attribute/Pset editing session with explicit Save, reusing `IfcProcessor.modify()`/`add()` and the Excel-import mutation patterns.
+- Structural editing: reassign storey, group/regroup into assembly, reusing `reassign_storeys()`/`create_assemblies()` mechanics.
+- Incremental `IfcStructureIndex` updates so edits don't require a full model re-parse.
+- Shared edit-policy rules (protected fields, clear semantics) reused between Excel import and native-viewer editing - do not diverge into two rule sets.
+- Retire the legacy embedded (That Open/Fragments) viewer once the native viewer reaches parity and editing is proven stable on real models.
 
 ### Stage 4 - Collaboration extensions
 
-- Multi-IFC session.
+- Multi-IFC session (federation, cross-model selection/visibility).
 - Model comparison.
 - BCF workflow.
+- IDS (Information Delivery Specification) validation.
 - Shared issue/viewpoint workflows.
+
+Detailed design for Stage 4 items is intentionally deferred until Stage 2/3 are proven on real models - see `docs/DECISIONS.md`.
 
 ## 12. Risks
 
@@ -327,7 +347,10 @@ MVP excludes:
 | Regex/manual STEP parsing fails on complex IFC | High | Add test models and report failures clearly. |
 | Excel import corrupts data | High | Conservative import, read-only columns, report, backup. |
 | Viewer becomes too heavy | Medium | Keep structure-first loading option and background work. |
-| Roadmap overload | High | Keep multi-IFC, BCF and coloring outside MVP. |
+| Native viewer geometry pipeline can't scale to real large models (~3.6M entities) | High | Spike/measure `ifcopenshell.geom.iterator` throughput before committing to the streaming design; see `docs/DECISIONS.md`. |
+| Live editing in the native viewer corrupts IFC data (STEP ID/GlobalId/class, blank-vs-clear semantics) | High | Reuse the same protected-field/clear-sentinel policy already proven in `EXCEL_CONTRACT.md`, don't build a second rule set. |
+| Two parallel viewers (legacy + native) drift in selection/visibility behavior during the transition | Medium | Extract the renderer-agnostic selection state machine into a shared module used by both, not duplicated logic. |
+| Roadmap overload | High | Stage 4 (multi-IFC, BCF, IDS, comparison) stays deferred until native viewer navigation/selection/editing parity is proven. |
 | Pset rules vary by project | Medium | Use profiles later; keep MVP rules transparent. |
 | Trimble Connect behavior differs by IFC export setup | Medium | Validate against real project examples. |
 

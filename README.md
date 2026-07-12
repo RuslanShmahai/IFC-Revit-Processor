@@ -26,7 +26,7 @@ Revit IFC export
 - Removal of noisy groups, redundant relations, unwanted Psets and unwanted parameters.
 - Normalization of common fields such as ObjectType, Pset_Common and Manufacturer Information.
 - Excel export/import for controlled BIM data editing.
-- Embedded That Open / Fragments viewer for visual validation.
+- Native viewer-process with deferred 3D preview for visual validation, plus legacy embedded fallback.
 - IFC structure tree with selection sync and properties panel.
 - Portable desktop build for end users.
 
@@ -45,6 +45,7 @@ Secondary:
 ## Repository entry points
 
 - `process_ifc_qt.py` - main Qt desktop UI.
+- `revit-ifc-native-viewer` - native viewer-process CLI entrypoint.
 - `process_ifc.py` - core IFC processing pipeline.
 - `process_ifc_ui.py` - legacy tkinter layer and shared step definitions.
 - `scripts/export_ifc_elements_to_xlsx.py` - Excel export.

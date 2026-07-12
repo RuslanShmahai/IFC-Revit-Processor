@@ -85,6 +85,11 @@ def _cache_file_for(source: Path, cache_dir: Path) -> Path:
     return cache_dir / f"{fingerprint}.json"
 
 
+def snapshot_cache_path(source: Path, cache_dir: Path) -> Path:
+    """Return the deterministic cache path used for structure snapshots."""
+    return _cache_file_for(source, cache_dir)
+
+
 def build_snapshot(source: Path) -> dict:
     proc = IfcProcessor(source)
     parent_by_child: dict[int, int] = {}
@@ -217,7 +222,7 @@ def build_snapshot(source: Path) -> dict:
 
 def snapshot_command(source: Path, cache_dir: Path) -> int:
     cache_dir.mkdir(parents=True, exist_ok=True)
-    cache_file = _cache_file_for(source, cache_dir)
+    cache_file = snapshot_cache_path(source, cache_dir)
     if cache_file.is_file():
         try:
             cached = json.loads(cache_file.read_text(encoding="utf-8"))

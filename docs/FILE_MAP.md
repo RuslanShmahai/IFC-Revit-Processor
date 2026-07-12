@@ -6,7 +6,10 @@ This document maps the real project files by responsibility.
 
 | Path | Role |
 |---|---|
-| `process_ifc_qt.py` | Main Qt desktop application. Contains the primary UI, embedded viewer shell, selection sync, worker orchestration, and Excel entry points. |
+| `process_ifc_qt.py` | Thin Qt launcher and compatibility wrapper that re-exports the UI entrypoint. |
+| `process_ifc_qt_app.py` | Main Qt desktop application implementation. Contains the primary UI, embedded viewer shell, selection sync, worker orchestration, and Excel entry points. |
+| `native_viewer_app.py` | Native viewer-process entrypoint for structure-first loading, snapshot display, and IPC handling. |
+| `viewer_ipc.py` | JSON-lines IPC helper and QProcess controller for the native viewer-process. |
 | `process_ifc.py` | Core IFC processing engine. Reads STEP text, applies the 14-step pipeline, and writes output IFC. |
 | `open_ifc_ui.bat` | Development fallback launcher for the UI. |
 | `build_portable.ps1` | Portable build script. Packages the app into the portable folder. |
@@ -38,7 +41,7 @@ This document maps the real project files by responsibility.
 
 | Path | Role |
 |---|---|
-| `process_ifc_qt.py` | Hosts the embedded viewer HTML/JS, Qt WebChannel bridge, selection reporting, and camera/action handlers. |
+| `process_ifc_qt_app.py` | Hosts the embedded viewer HTML/JS, Qt WebChannel bridge, selection reporting, and camera/action handlers. |
 | `_viewer_module.js` | Viewer runtime module asset used by the embedded viewer. |
 | `_viewer_script.js` | Viewer runtime script asset used by the embedded viewer. |
 | `_rendered_viewer.html` | Rendered viewer HTML artifact used for inspection/debugging. |
@@ -102,7 +105,7 @@ This document maps the real project files by responsibility.
 
 | If editing... | Also check... |
 |---|---|
-| `process_ifc_qt.py` viewer or UI logic | `docs/DECISIONS.md`, `docs/ARCHITECTURE.md` |
+| `process_ifc_qt_app.py` viewer or UI logic | `docs/DECISIONS.md`, `docs/ARCHITECTURE.md` |
 | `process_ifc.py` pipeline logic | `docs/ARCHITECTURE.md`, `docs/PRD_IFC_Manager.md` |
 | Excel scripts | `docs/EXCEL_CONTRACT.md`, `docs/DECISIONS.md` |
 | Pset filtering / validation | `docs/IFC_RULES.md`, `docs/ARCHITECTURE.md` |

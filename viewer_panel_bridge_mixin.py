@@ -20,6 +20,12 @@ from viewer_web import ViewerBridge
 
 
 class ViewerPanelBridgeMixin:
+    def _is_native_viewer_mode(self) -> bool:
+        mode_getter = getattr(self, "_selected_viewer_mode", None)
+        if not callable(mode_getter):
+            return False
+        return str(mode_getter()) == "native-viewer"
+
     def _install_bridge(self) -> None:
         if QWebChannel is None or not hasattr(self, "web_view"):
             return
@@ -147,6 +153,14 @@ class ViewerPanelBridgeMixin:
     def _dispatch_visibility_action(self, action: str) -> None:
         if self._structure_index is None:
             self._set_visibility_status("Select an IFC model first.")
+            return
+        if self._is_native_viewer_mode() and hasattr(self, "native_viewer_controller"):
+            entity_id, selection_ids, source = self._selected_visibility_ids()
+            if action != "showAll" and not selection_ids:
+                self._set_visibility_status(source)
+                return
+            self.native_viewer_controller.set_visibility(action, selection_ids if action != "showAll" else [])
+            self._set_visibility_status(f"{action} sent")
             return
         if action == "showAll":
             payload: dict[str, object] = {}

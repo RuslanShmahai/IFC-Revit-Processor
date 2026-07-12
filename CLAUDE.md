@@ -14,7 +14,7 @@ Primary workflow:
 Revit IFC -> cleanup -> validation -> Trimble Connect-ready IFC
 ```
 
-The product should not be treated as a generic viewer. The viewer exists to validate the processed model.
+**Scope update (2026-07-09, see `docs/DECISIONS.md` #14):** the viewer is being deliberately expanded from a validation-only workspace into a full BIMVision-like navigation/selection/visibility/editing surface, built on a native (IfcOpenShell-based) viewer process (`native_viewer_app.py`), intended to fully replace the embedded That Open/Fragments viewer. Multi-IFC, BCF and IDS validation are confirmed future scope, sequenced after the native viewer proves navigation/selection/editing parity on a real large model. This does NOT relax the core cleanup pipeline's positioning - it changes the viewer's ambition specifically. Do not add "generic viewer" features beyond what `docs/PRD_IFC_Manager.md` §4.1 and `docs/DECISIONS.md` #14 actually authorize.
 
 ## Working folder
 
@@ -24,9 +24,10 @@ D:\CODEX-IFC\
 
 ## Main entry points
 
-- `process_ifc_qt.py` - main Qt desktop UI.
+- `process_ifc_qt.py` - thin Qt launcher / compatibility wrapper.
+- `process_ifc_qt_app.py` - main Qt desktop UI implementation.
 - `process_ifc.py` - core IFC processing pipeline.
-- `process_ifc_ui.py` - shared pipeline paths, `STEP_DEFS` and script loaders reused by `process_ifc_qt.py`/`qt_workers.py`/`workspace_server.py`. The legacy tkinter UI it used to host was removed as dead code; the pre-cleanup version is preserved in git history (commit `477d2f7`).
+- `process_ifc_ui.py` - shared pipeline paths, `STEP_DEFS` and script loaders reused by `process_ifc_qt_app.py`/`qt_workers.py`/`workspace_server.py`. The legacy tkinter UI it used to host was removed as dead code; the pre-cleanup version is preserved in git history (commit `477d2f7`).
 - `ifc_backend.py` - cached IFC structure snapshot for the viewer tree.
 - `scripts/export_ifc_elements_to_xlsx.py` - Excel export.
 - `scripts/import_ifc_elements_from_xlsx.py` - Excel import.
@@ -42,9 +43,10 @@ D:\CODEX-IFC\
 
 - Python.
 - PySide6 / Qt / QSS.
-- Manual IFC STEP parsing; no IfcOpenShell in the current architecture.
+- Manual IFC STEP parsing for the core cleanup pipeline (`process_ifc.py`); this does NOT change - see `docs/DECISIONS.md` #3 and #14.
+- `ifcopenshell` (>=0.8.5) is now an approved dependency, scoped specifically to the native viewer's geometry/editing code path (`native_viewer_app.py`, `native_geometry.py`, `viewer_ipc.py`) - not a replacement for the pipeline's STEP parsing.
 - Local Excel export/import scripts.
-- Embedded That Open / Fragments viewer.
+- Two 3D viewer implementations during the transition: the embedded That Open / Fragments viewer (legacy, being phased out) and the native IfcOpenShell-based viewer process (target, see `docs/DECISIONS.md` #14).
 
 ## Current development focus
 
@@ -52,9 +54,9 @@ D:\CODEX-IFC\
 2. Keep the 14-step processing pipeline predictable.
 3. Strengthen Pset and parameter visibility controls.
 4. Stabilize Excel export/import around STEP ID and blank-cell semantics.
-5. Keep the embedded viewer usable as a validation workspace.
+5. Build out the native viewer: full-model geometry loading at scale, then selection/visibility parity with the legacy viewer, then live editing (attributes/Psets, structural relationships) - see `docs/DECISIONS.md` #14 for the phased plan.
 6. Preserve Trimble Connect compatibility.
-7. Keep BCF, multi-IFC and parameter coloring as later layers until viewer foundation is stable.
+7. Keep multi-IFC, BCF and IDS validation sequenced strictly after native-viewer parity + editing is proven - do not start design work on them yet.
 
 ## Current processing pipeline
 
@@ -119,11 +121,20 @@ Do not reorder or remove these steps unless the task explicitly requires it and 
 - The `Transparent` visibility action is cosmetic only: the underlying library does not expose a way to disable depth-write for faded elements through its public API, so a transparent element still fully occludes geometry behind it. Use `Hide` when the goal is to see what is behind/inside an element, not `Transparent`.
 - Fine, dense geometry (e.g. reinforcement mesh) may not render at large camera distances due to the library's built-in LOD system; this is expected performance behavior, not a bug - it reappears when zooming in.
 
+## Native viewer rules (see `docs/DECISIONS.md` #14 for the full decision record)
+
+- Do not reimplement the legacy viewer's selection state machine from scratch for the native viewer - port the renderer-agnostic Python logic (echo-window feedback-loop protection, active-row/checkbox-basket separation, Ctrl/Shift multi-select, assembly-aware expansion) via a shared module.
+- Do not build a second, parallel IFC-mutation mechanism for live editing - reuse `IfcProcessor.modify()`/`add()`/`delete()`/`write()` and the Excel-import mutation patterns (`_set_single_value`, `_set_product_field`, `rewrite_last_list`).
+- Do not diverge editing's protected-field/clear-semantics rules from `docs/EXCEL_CONTRACT.md` - extract a shared policy.
+- Editing is session-of-edits-in-memory + explicit Save, not per-edit file rewrite (`IfcProcessor.write()` reconstructs the whole file).
+- Full-model geometry loading (not a capped preview) is required; validate throughput/memory with a real large model (~388 MB / ~3.6M entities) before committing to a streaming architecture.
+- Do not casually give up the native viewer's process isolation (a deliberate crash-safety property against IfcOpenShell/OpenCASCADE crashes) to achieve cosmetic single-window embedding.
+
 ## Do not do
 
 - Do not turn roadmap items into MVP scope without updating the PRD feature matrix.
-- Do not mix multi-IFC, BCF and parameter coloring into the core stabilization work.
-- Do not replace the manual STEP approach with IfcOpenShell unless the architecture is formally changed.
+- Do not start detailed design work on multi-IFC, BCF, IDS validation or parameter coloring before the native viewer proves navigation/selection/editing parity - see `docs/DECISIONS.md` #14.
+- Do not replace the manual STEP approach in the core cleanup pipeline (`process_ifc.py`) with IfcOpenShell - `ifcopenshell` is scoped to the native viewer only, see `docs/DECISIONS.md` #14.
 - Do not hide failures in Excel import; produce a report.
 - Do not make viewer startup block the whole UI.
 - Do not treat blank Excel cells as destructive clears unless the Excel contract changes.

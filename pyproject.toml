@@ -1,0 +1,59 @@
+[build-system]
+requires = ["setuptools>=69", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "revit-ifc-processor"
+version = "0.1.0"
+description = "Desktop IFC cleanup and validation tool for Revit exports"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "ifcopenshell>=0.8.5",
+    "PySide6>=6.7",
+]
+
+[project.optional-dependencies]
+dev = [
+    "PyInstaller>=6.0",
+    "pytest>=8.0",
+]
+
+[project.scripts]
+revit-ifc-processor = "process_ifc_qt:main"
+revit-ifc-native-viewer = "native_viewer_app:main"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+python_files = ["test_*.py"]
+addopts = "-ra"
+
+[tool.setuptools]
+py-modules = [
+    "ifc_backend",
+    "ifc_structure_index",
+    "ifc_visibility",
+    "main_window_excel_mixin",
+    "main_window_spatial_mixin",
+    "main_window_steps_mixin",
+    "main_window_visible_psets_mixin",
+    "native_geometry",
+    "native_viewer_app",
+    "processing_report",
+    "process_ifc",
+    "process_ifc_qt",
+    "process_ifc_qt_app",
+    "process_ifc_ui",
+    "qt_workers",
+    "viewer_ipc",
+    "viewer_panel_bridge_mixin",
+    "viewer_panel_details_mixin",
+    "viewer_panel_selection_mixin",
+    "viewer_panel_tree_mixin",
+    "viewer_web",
+    "workspace_server",
+]
+
+[tool.setuptools.packages.find]
+include = ["scripts*"]
+namespaces = true

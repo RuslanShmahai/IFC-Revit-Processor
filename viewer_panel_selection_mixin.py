@@ -18,6 +18,12 @@ from ifc_visibility import collect_structure_selection_ids
 
 
 class ViewerPanelSelectionMixin:
+    def _is_native_viewer_mode(self) -> bool:
+        mode_getter = getattr(self, "_selected_viewer_mode", None)
+        if not callable(mode_getter):
+            return False
+        return str(mode_getter()) == "native-viewer"
+
     def _on_bridge_element_clicked(self, payload: str) -> None:
         try:
             data = json.loads(payload) if payload else {}
@@ -132,18 +138,21 @@ class ViewerPanelSelectionMixin:
             self._current_selection_ids = []
             self._last_viewer_sync_entity = None
             self._last_viewer_sync_ids = []
-            self._run_viewer_js(
-                "(function retryClear(attempts) {"
-                "  const controller = window.__viewerSelectionController;"
-                "  if (controller && typeof controller.clear === 'function') {"
-                "    controller.clear();"
-                "    return;"
-                "  }"
-                "  if (attempts > 0) {"
-                "    window.setTimeout(() => retryClear(attempts - 1), 100);"
-                "  }"
-                "})(6);"
-            )
+            if self._is_native_viewer_mode() and hasattr(self, "native_viewer_controller"):
+                self.native_viewer_controller.set_selection([])
+            else:
+                self._run_viewer_js(
+                    "(function retryClear(attempts) {"
+                    "  const controller = window.__viewerSelectionController;"
+                    "  if (controller && typeof controller.clear === 'function') {"
+                    "    controller.clear();"
+                    "    return;"
+                    "  }"
+                    "  if (attempts > 0) {"
+                    "    window.setTimeout(() => retryClear(attempts - 1), 100);"
+                    "  }"
+                    "})(6);"
+                )
             return
         global_ids = [
             self._structure_index._global_id(item_id)
@@ -165,20 +174,23 @@ class ViewerPanelSelectionMixin:
         }
         if self._viewer_model_id:
             payload["modelId"] = self._viewer_model_id
-        self._run_viewer_js(
-            "(function retrySelect(attempts) {"
-            "  const controller = window.__viewerSelectionController;"
-            "  if (controller && typeof controller.select === 'function') {"
-            "    controller.select("
-            + json.dumps(payload)
-            + ");"
-            "    return;"
-            "  }"
-            "  if (attempts > 0) {"
-            "    window.setTimeout(() => retrySelect(attempts - 1), 100);"
-            "  }"
-            "})(6);"
-        )
+        if self._is_native_viewer_mode() and hasattr(self, "native_viewer_controller"):
+            self.native_viewer_controller.set_selection(ids)
+        else:
+            self._run_viewer_js(
+                "(function retrySelect(attempts) {"
+                "  const controller = window.__viewerSelectionController;"
+                "  if (controller && typeof controller.select === 'function') {"
+                "    controller.select("
+                + json.dumps(payload)
+                + ");"
+                "    return;"
+                "  }"
+                "  if (attempts > 0) {"
+                "    window.setTimeout(() => retrySelect(attempts - 1), 100);"
+                "  }"
+                "})(6);"
+            )
 
     def _zoom_viewer_selection(
         self,
@@ -206,18 +218,21 @@ class ViewerPanelSelectionMixin:
             payload["modelId"] = self._viewer_model_id
         model_id_js = json.dumps(payload.get("modelId") or self._viewer_model_id or "")
         ids_js = json.dumps(ids)
-        self._run_viewer_js(
-            "(function retryFocus(attempts) {"
-            "  const controller = window.__viewerSelectionController;"
-            "  if (controller && typeof controller.focus === 'function') {"
-            f"    controller.focus({model_id_js}, {ids_js});"
-            "    return;"
-            "  }"
-            "  if (attempts > 0) {"
-            "    window.setTimeout(() => retryFocus(attempts - 1), 100);"
-            "  }"
-            "})(6);"
-        )
+        if self._is_native_viewer_mode() and hasattr(self, "native_viewer_controller"):
+            self.native_viewer_controller.set_selection(ids)
+        else:
+            self._run_viewer_js(
+                "(function retryFocus(attempts) {"
+                "  const controller = window.__viewerSelectionController;"
+                "  if (controller && typeof controller.focus === 'function') {"
+                f"    controller.focus({model_id_js}, {ids_js});"
+                "    return;"
+                "  }"
+                "  if (attempts > 0) {"
+                "    window.setTimeout(() => retryFocus(attempts - 1), 100);"
+                "  }"
+                "})(6);"
+            )
 
     def _sync_structure_selection(
         self,

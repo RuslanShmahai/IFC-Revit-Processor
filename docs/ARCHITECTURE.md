@@ -41,15 +41,17 @@ Responsibilities:
 - Pset visibility tree;
 - spatial rename inputs;
 - Excel export/import controls;
-- embedded viewer tab;
+- native viewer-process launch and fallback routing;
 - IFC structure tree and Details panel;
-- JS bridge integration with viewer runtime.
+- JS bridge integration with legacy embedded viewer runtime.
 
-`process_ifc_qt.py` still holds the large `IfcViewerPanel` and `MainWindow` classes, but the following supporting pieces have been extracted into their own modules (flat files in the repo root, imported back by `process_ifc_qt.py`):
+`process_ifc_qt.py` is now a thin compatibility wrapper that can launch either the host UI or the native viewer-process and keeps the historical entrypoint stable. The large `IfcViewerPanel` and `MainWindow` classes live in `process_ifc_qt_app.py`, while the following supporting pieces remain in their own modules (flat files in the repo root, imported back by the UI implementation):
 
 - `ifc_structure_index.py` - `IfcStructureEntry` / `IfcStructureIndex`, the IFC hierarchy graph used by the structure tree and Details panel.
 - `ifc_visibility.py` - selection/visibility id resolution helpers used when syncing tree, checkbox and viewer selections.
 - `viewer_web.py` - `ViewerBridge` (QWebChannel JS<->Python bridge) and `ViewerWebPage` (console message capture).
+- `viewer_ipc.py` - `NativeViewerController` and JSON-lines helpers for the separate native viewer-process.
+- `native_viewer_app.py` - structure-first native viewer window with deferred 3D preview.
 - `workspace_server.py` - `WorkspaceFileServer` and the `WORKSPACE_SERVER` singleton that serves local files to the embedded WebEngine viewer.
 - `qt_workers.py` - background `QObject` workers (`ProcessingWorker`, `ExcelScanWorker`, `ExcelExportWorker`, `ExcelImportWorker`, `StructureIndexWorker`) plus `available_scripts()`/`load_xlsx_importer()`.
 
