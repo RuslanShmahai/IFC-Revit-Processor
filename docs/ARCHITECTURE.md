@@ -70,7 +70,7 @@ Responsibilities:
 - `viewer_panel_bridge_mixin.py` - WebEngine/QWebChannel glue (page lifecycle, toolbar/visibility actions, JS runner).
 - `viewer_panel_selection_mixin.py` - selection synchronization between viewer clicks, tree clicks and checkboxes; owns the feedback-loop protections from `docs/DECISIONS.md` (echo window on viewer-origin clicks, silent mode for tree-origin sync, checkbox selection kept isolated from the active row/Details panel). Extracted last and verified with manual QA on a real model per `docs/qa/REAL_IFC_VALIDATION_RESULT_001_VIEWER_QA.md` before being considered stable.
 
-`IfcViewerPanel` itself keeps `__init__`, `_build_ui`, preview loading/refresh orchestration (`refresh_preview`, `_load_structure_async`, `shutdown`), and `_render_html` - a ~2500-line f-string JS/HTML template for the embedded viewer, left untouched since it is not Python control-flow logic.
+`IfcViewerPanel` itself keeps `__init__`, `_build_ui`, preview loading/refresh orchestration (`refresh_preview`, `_load_structure_async`, `shutdown`), and `_render_html`. The embedded viewer's actual HTML/JS/CSS lives in `assets/viewer/legacy_viewer_template.html` (a plain static file, not a Python f-string); `_render_html` computes a handful of per-load values (title/status/path/import-map strings) and `_render_legacy_viewer_html()` substitutes them into `__TOKEN__` placeholders in that file via a cached, class-level template read. The native viewer's equivalent (`GeometryPreviewWidget._make_html` in `native_viewer_app.py`) follows the same pattern against `assets/viewer/native_viewer_template.html`, substituting only the initial-meshes JSON payload.
 
 ### 2.2 Core processing pipeline
 
@@ -87,6 +87,8 @@ Responsibilities:
 - run selected processing steps;
 - write output IFC;
 - produce processing report.
+
+The manufacturer/hardware catalog used by `apply_catalog()` (step 9) lives in `manufacturer_catalog.json` at `ROOT` (same convention as `spatial_templates.json`, see §6/§7), not hardcoded in this file - `load_catalog()` reads it once at import time and falls back to an empty catalog (with a printed warning, non-fatal) if the file is missing or malformed. This is the one piece of external-file I/O this module does; it does not change the "manual STEP text parsing, no `ifcopenshell`" decision for the IFC entity data itself (`docs/DECISIONS.md` #3/#14/#19).
 
 Structured processing reports are built by the shared helper:
 
@@ -267,6 +269,14 @@ Architectural rule:
 
 - Keep this order stable unless a change is intentional, tested and documented.
 - The actual configured processing pipeline may include intermediate numbered actions such as `5.5`, `5.6`, `5.7`, `5.8`, or `11.5` depending on the selected script / `STEP_DEFS`.
+
+### 4.1 Destructive cleanup boundary
+
+`hide_trimble_extra_groups()` is not a viewer-only hide operation. It deletes all matching `IFCRELDEFINESBYTYPE`, `IFCRELASSOCIATESMATERIAL`, and `IFCPRESENTATIONLAYERASSIGNMENT` entities from Output IFC. This can remove type, material, and layer semantics needed by non-Trimble consumers. Treat this step as explicit destructive project policy and validate affected relationships on representative IFC2x3 and IFC4 fixtures.
+
+### 4.2 Validation boundary
+
+`IfcProcessor.validate()` is a post-processing product-rule check. It returns text messages and does not currently provide complete IFC schema validation, stable rule IDs, structured severities, element-linked issues, cancellation, or certification. An `OK` processing report therefore means that configured cleanup expectations passed; it does not prove full IFC conformance.
 
 ## 5. Spatial structure architecture
 

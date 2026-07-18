@@ -126,6 +126,18 @@ Recommended required fields for coordination:
 | `OverallWidth` | INFO/WARNING | Depends on export and schedule needs. |
 | Manufacturer/Product data | INFO | Usually recommended, not globally mandatory. |
 
+### 6.6 IfcReinforcingBar
+
+| Field | Severity | Notes |
+|---|---:|---|
+| `RebarScheduleNumber` | WARNING | Exported through `General Attributes`; used to keep schedule identity readable. |
+| `Pset_Common.RebarLength` | WARNING | Useful for bar layout and coordination. |
+| `Pset_Common.RebarDiameter` | WARNING | Useful for bar size identification. |
+| `Qto_BaseQuantities.RebarWeight` | INFO/WARNING | Useful quantity for takeoff and schedules. |
+| `Qto_BaseQuantities.RebarWeightPerMeter` | INFO/WARNING | Uses the workbook field name as implemented. |
+
+`RebarWeight` is derived as `RebarLength / 1000 * RebarWeightPerMeter`; `RebarLength` itself stays stored in millimeters.
+
 ## 7. Manufacturer information rules
 
 Manufacturer data is useful but not globally mandatory for every element.

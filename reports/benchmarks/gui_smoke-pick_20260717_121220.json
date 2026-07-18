@@ -1,0 +1,62 @@
+{
+  "label": "smoke-pick",
+  "timestamp": "2026-07-17T12:11:54.678337+00:00",
+  "git_rev": "efd9492",
+  "platform": "Windows-11-10.0.26200-SP0",
+  "cpu_count": 16,
+  "models": [
+    {
+      "source": "D:\\CODEX-IFC\\output\\_viewer_smoke\\viewer_smoke.ifc",
+      "cold": {
+        "wall_s": 12.6,
+        "exit_code": 0,
+        "timed_out": false,
+        "T1_window_shown_s": 0.64,
+        "T2_structure_ready_s": 1.22,
+        "structure_cache_hit": false,
+        "T7_tree_ready_s": 1.23,
+        "T3_first_chunk_rendered_s": 1.61,
+        "T6_final_rendered_s": 1.68,
+        "geometry_cache_hit": false,
+        "elements": 3,
+        "chunk_count": 2,
+        "js_fetch_ms_total": 37.1,
+        "js_parse_ms_total": 0.7,
+        "js_merge_render_ms_total": 72.0,
+        "draw_calls": 4,
+        "triangles_rendered": 36,
+        "pixel_ratio": 1,
+        "orbit_fps": 60.0,
+        "zoom_fps": 59.7,
+        "peak_rss_mb": 322.1,
+        "final_rss_mb": 309.3,
+        "log": "D:\\CODEX-IFC\\.tmp\\bench\\viewer_smoke_cold.bench.jsonl"
+      },
+      "warm": {
+        "wall_s": 12.9,
+        "exit_code": 0,
+        "timed_out": false,
+        "T1_window_shown_s": 0.82,
+        "T2_structure_ready_s": 1.43,
+        "structure_cache_hit": true,
+        "T7_tree_ready_s": 1.44,
+        "T3_first_chunk_rendered_s": 1.87,
+        "T6_final_rendered_s": 1.94,
+        "geometry_cache_hit": true,
+        "elements": 3,
+        "chunk_count": 2,
+        "js_fetch_ms_total": 31.8,
+        "js_parse_ms_total": 0.6,
+        "js_merge_render_ms_total": 74.8,
+        "draw_calls": 4,
+        "triangles_rendered": 36,
+        "pixel_ratio": 1,
+        "orbit_fps": 59.9,
+        "zoom_fps": 59.7,
+        "peak_rss_mb": 319.5,
+        "final_rss_mb": 309.9,
+        "log": "D:\\CODEX-IFC\\.tmp\\bench\\viewer_smoke_warm.bench.jsonl"
+      }
+    }
+  ]
+}

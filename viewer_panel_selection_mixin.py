@@ -119,7 +119,27 @@ class ViewerPanelSelectionMixin:
             self._sync_structure_selection(self._current_structure_entity, zoom=False)
 
     def _collect_selection_ids(self, entity_id: int) -> list[int]:
-        return collect_structure_selection_ids(self._structure_index, entity_id, selection_mode=self._selection_mode)
+        return self._expanded_selection_ids(entity_id, selection_mode=self._selection_mode)
+
+    def _clear_selection_cache(self) -> None:
+        if not hasattr(self, "_selection_expansion_cache") or self._selection_expansion_cache is None:
+            self._selection_expansion_cache = {}
+        self._selection_expansion_cache.clear()
+        self._last_tree_selection_signature = None
+
+    def _expanded_selection_ids(self, entity_id: int, *, selection_mode: str = "element") -> list[int]:
+        index = self._structure_index
+        if index is None:
+            return [entity_id]
+        if not hasattr(self, "_selection_expansion_cache") or self._selection_expansion_cache is None:
+            self._selection_expansion_cache = {}
+        key = (entity_id, selection_mode)
+        cached = self._selection_expansion_cache.get(key)
+        if cached is not None:
+            return list(cached)
+        expanded = collect_structure_selection_ids(index, entity_id, selection_mode=selection_mode)
+        self._selection_expansion_cache[key] = list(expanded)
+        return list(expanded)
 
     def _sync_viewer_selection(
         self,
@@ -257,7 +277,10 @@ class ViewerPanelSelectionMixin:
     ) -> None:
         self._pending_structure_selection_sync = (entity_id, zoom, selection_ids, silent)
         self._pending_structure_selection_focus = focus
-        self._structure_selection_sync_timer.start(80)
+        # Coalesce bursts from checkbox cascades / rapid clicking, but keep the
+        # perceived latency as close to immediate as possible now that the IPC
+        # path itself is non-blocking.
+        self._structure_selection_sync_timer.start(0)
 
     def _flush_pending_structure_selection_sync(self) -> None:
         pending = self._pending_structure_selection_sync
@@ -269,57 +292,6 @@ class ViewerPanelSelectionMixin:
         if getattr(self, "_pending_structure_selection_focus", False):
             QTimer.singleShot(0, self._focus_viewer)
         self._pending_structure_selection_focus = False
-
-    def _checked_structure_selection_ids(self) -> list[int]:
-        index = self._structure_index
-        if index is None:
-            return []
-        result: list[int] = []
-        seen: set[int] = set()
-
-        def add_member(member_id: int) -> None:
-            if member_id in seen:
-                return
-            seen.add(member_id)
-            result.append(member_id)
-
-        def visit(item: QTreeWidgetItem) -> None:
-            state = item.checkState(0)
-            if state == Qt.Unchecked:
-                return
-            raw = item.data(0, Qt.UserRole)
-            if state == Qt.Checked and isinstance(raw, int):
-                if index.node_kind(raw) == "IFCELEMENTASSEMBLY" and not self._structure_item_has_loaded_children(item):
-                    for member_id in index._assembly_selection_ids(raw):
-                        add_member(member_id)
-                elif self._structure_item_has_loaded_children(item):
-                    for i in range(item.childCount()):
-                        visit(item.child(i))
-                else:
-                    add_member(raw)
-            elif isinstance(raw, dict) and raw.get("kind") == "group":
-                if self._structure_item_has_loaded_children(item):
-                    for i in range(item.childCount()):
-                        visit(item.child(i))
-                else:
-                    members = self._structure_item_member_ids(item)
-                    if raw.get("group") == "Assemblies":
-                        for member_id in members:
-                            if index._is_assembly(member_id):
-                                for descendant_id in index._assembly_selection_ids(member_id):
-                                    add_member(descendant_id)
-                            else:
-                                add_member(member_id)
-                    else:
-                        for member_id in members:
-                            add_member(member_id)
-            else:
-                for i in range(item.childCount()):
-                    visit(item.child(i))
-
-        for i in range(self.structure_tree.topLevelItemCount()):
-            visit(self.structure_tree.topLevelItem(i))
-        return result
 
     def _merge_selection_ids(self, *groups: list[int] | None) -> list[int]:
         merged: list[int] = []
@@ -333,6 +305,136 @@ class ViewerPanelSelectionMixin:
                 seen.add(entity_id)
                 merged.append(entity_id)
         return merged
+
+    def _ensure_checked_structure_cache(self) -> None:
+        if not hasattr(self, "_checked_structure_ids") or self._checked_structure_ids is None:
+            self._checked_structure_ids = []
+        if not hasattr(self, "_checked_structure_id_counts") or self._checked_structure_id_counts is None:
+            self._checked_structure_id_counts = {}
+        if not hasattr(self, "_checked_structure_item_cache") or self._checked_structure_item_cache is None:
+            self._checked_structure_item_cache = {}
+        if not hasattr(self, "_checked_structure_signature") or self._checked_structure_signature is None:
+            self._checked_structure_signature = ()
+
+    def _clear_checked_structure_cache(self) -> None:
+        self._ensure_checked_structure_cache()
+        self._checked_structure_ids.clear()
+        self._checked_structure_id_counts.clear()
+        self._checked_structure_item_cache.clear()
+        self._checked_structure_signature = ()
+
+    def _schedule_checked_structure_reconcile(self) -> None:
+        if getattr(self, "_checked_structure_reconcile_pending", False):
+            return
+        self._checked_structure_reconcile_pending = True
+        QTimer.singleShot(0, self._run_checked_structure_reconcile)
+
+    def _run_checked_structure_reconcile(self) -> None:
+        self._checked_structure_reconcile_pending = False
+        if self._structure_index is None or not hasattr(self, "structure_tree"):
+            return
+        self._reconcile_checked_structure_cache()
+
+    def _record_checked_structure_id(self, entity_id: int) -> None:
+        self._ensure_checked_structure_cache()
+        count = self._checked_structure_id_counts.get(entity_id, 0) + 1
+        self._checked_structure_id_counts[entity_id] = count
+        if count == 1:
+            self._checked_structure_ids.append(entity_id)
+
+    def _forget_checked_structure_id(self, entity_id: int) -> None:
+        self._ensure_checked_structure_cache()
+        count = self._checked_structure_id_counts.get(entity_id, 0)
+        if count <= 1:
+            self._checked_structure_id_counts.pop(entity_id, None)
+            try:
+                self._checked_structure_ids.remove(entity_id)
+            except ValueError:
+                pass
+            return
+        self._checked_structure_id_counts[entity_id] = count - 1
+
+    def _structure_item_checked_ids(self, item: QTreeWidgetItem) -> list[int]:
+        if item.checkState(0) != Qt.Checked:
+            return []
+        index = self._structure_index
+        if index is None:
+            return []
+        raw = item.data(0, Qt.UserRole)
+        has_loaded_children = self._structure_item_has_loaded_children(item)
+        if isinstance(raw, int):
+            typ = index.node_kind(raw)
+            if typ == "IFCELEMENTASSEMBLY" and not has_loaded_children:
+                return [member for member in index._assembly_selection_ids(raw) if isinstance(member, int)]
+            if has_loaded_children:
+                return []
+            return [raw]
+        if isinstance(raw, dict) and raw.get("kind") == "group":
+            if has_loaded_children:
+                return []
+            members = raw.get("members")
+            if not isinstance(members, list):
+                return []
+            result: list[int] = []
+            seen: set[int] = set()
+            if raw.get("group") == "Assemblies":
+                for member in members:
+                    if not isinstance(member, int):
+                        continue
+                    if index._is_assembly(member):
+                        for descendant_id in index._assembly_selection_ids(member):
+                            if isinstance(descendant_id, int) and descendant_id not in seen:
+                                seen.add(descendant_id)
+                                result.append(descendant_id)
+                    elif member not in seen:
+                        seen.add(member)
+                        result.append(member)
+                return result
+            for member in members:
+                if isinstance(member, int) and member not in seen:
+                    seen.add(member)
+                    result.append(member)
+            return result
+        return []
+
+    def _sync_checked_structure_cache_for_item(self, item: QTreeWidgetItem) -> None:
+        self._ensure_checked_structure_cache()
+        key = id(item)
+        new_ids = tuple(self._structure_item_checked_ids(item))
+        old_ids = self._checked_structure_item_cache.get(key, ())
+        if old_ids == new_ids:
+            return
+        for entity_id in old_ids:
+            self._forget_checked_structure_id(entity_id)
+        for entity_id in new_ids:
+            self._record_checked_structure_id(entity_id)
+        if new_ids:
+            self._checked_structure_item_cache[key] = new_ids
+        else:
+            self._checked_structure_item_cache.pop(key, None)
+        self._checked_structure_signature = tuple(self._checked_structure_ids)
+
+    def _refresh_checked_structure_cache_for_branch(self, item: QTreeWidgetItem) -> None:
+        stack = [item]
+        while stack:
+            current = stack.pop()
+            self._sync_checked_structure_cache_for_item(current)
+            if self._structure_item_has_loaded_children(current):
+                for i in range(current.childCount()):
+                    stack.append(current.child(i))
+
+    def _reconcile_checked_structure_cache(self) -> None:
+        self._clear_checked_structure_cache()
+        if not hasattr(self, "structure_tree"):
+            return
+        def visit(item: QTreeWidgetItem) -> None:
+            self._sync_checked_structure_cache_for_item(item)
+            if self._structure_item_has_loaded_children(item):
+                for i in range(item.childCount()):
+                    visit(item.child(i))
+        for i in range(self.structure_tree.topLevelItemCount()):
+            visit(self.structure_tree.topLevelItem(i))
+        self._checked_structure_signature = tuple(self._checked_structure_ids)
 
     def _checked_descendant_count(self, entity_id: int) -> int:
         index = self._structure_index
@@ -371,13 +473,17 @@ class ViewerPanelSelectionMixin:
                 self._set_structure_subtree_state(self.structure_tree.topLevelItem(i), Qt.Unchecked)
         finally:
             self.structure_tree.blockSignals(False)
-        self._checked_structure_ids = []
+        self._clear_checked_structure_cache()
         self._update_structure_state_label()
 
     def _active_structure_selection_ids(self, entity_id: int, selection_ids: list[int] | None = None) -> list[int]:
         if selection_ids is not None:
             return selection_ids
         return collect_structure_selection_ids(self._structure_index, entity_id, selection_mode=self._selection_mode)
+
+    def _checked_structure_selection_ids(self) -> list[int]:
+        self._ensure_checked_structure_cache()
+        return list(self._checked_structure_ids)
 
     def _reveal_structure_entity(self, entity_id: int, *, retries: int = 4) -> QTreeWidgetItem | None:
         index = self._structure_index
@@ -694,9 +800,9 @@ class ViewerPanelSelectionMixin:
         entity_id = self._structure_item_entity_id(item)
         if entity_id is None:
             return
-        checked_ids = self._checked_structure_selection_ids()
+        self._refresh_checked_structure_cache_for_branch(item)
+        checked_ids = list(self._checked_structure_ids)
         active_ids = self._merge_selection_ids(self._current_selection_ids, checked_ids)
-        self._checked_structure_ids = checked_ids
         self._update_structure_state_label()
         if self._current_structure_entity is None:
             self._select_structure_entity(entity_id, None)

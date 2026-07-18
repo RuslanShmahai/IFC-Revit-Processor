@@ -1,7 +1,7 @@
 """Helpers for resolving which IFC entity ids should become visible/highlighted in the viewer."""
 from __future__ import annotations
 
-from ifc_structure_index import IfcStructureIndex, SPATIAL_TYPES
+from ifc_structure_index import SPATIAL_TYPES, IfcStructureIndex
 
 
 def _normalize_visibility_ids(ids: list[int] | None) -> list[int]:

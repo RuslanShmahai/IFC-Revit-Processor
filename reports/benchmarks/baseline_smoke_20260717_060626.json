@@ -1,0 +1,94 @@
+{
+  "label": "smoke",
+  "timestamp": "2026-07-17T06:06:20.712827+00:00",
+  "git_rev": "efd9492",
+  "python": "3.12.13",
+  "platform": "Windows-11-10.0.26200-SP0",
+  "machine": "AMD64",
+  "cpu_count": 16,
+  "models": [
+    {
+      "source": "D:\\CODEX-IFC\\output\\_viewer_smoke\\viewer_smoke.ifc",
+      "bench_copy": "D:\\CODEX-IFC\\.tmp\\bench\\viewer_smoke.ifc",
+      "probe": {
+        "stage": "probe",
+        "source": "D:\\CODEX-IFC\\.tmp\\bench\\viewer_smoke.ifc",
+        "file_size_mb": 0.0027446746826171875,
+        "ifc_schema": "IFC4",
+        "step_entity_count": 52,
+        "scan_s": 0.005644100001518382,
+        "wall_s_incl_startup": 0.14886509999996633
+      },
+      "structure_cold": {
+        "stage": "structure",
+        "source": "D:\\CODEX-IFC\\.tmp\\bench\\viewer_smoke.ifc",
+        "cache_hit": false,
+        "load_cached_s": 0.0007377000001724809,
+        "build_s": 0.0011028999979316723,
+        "write_s": 0.0006053999968571588,
+        "total_s": 0.002959100002044579,
+        "snapshot_bytes": 867,
+        "element_count": 48,
+        "entity_count": 4,
+        "rss_mb": null,
+        "peak_rss_mb": null,
+        "wall_s_incl_startup": 0.18767840000145952
+      },
+      "structure_warm": {
+        "stage": "structure",
+        "source": "D:\\CODEX-IFC\\.tmp\\bench\\viewer_smoke.ifc",
+        "cache_hit": true,
+        "load_cached_s": 0.010344300000724616,
+        "build_s": 0.0,
+        "write_s": 0.0,
+        "total_s": 0.010345200000301702,
+        "snapshot_bytes": 867,
+        "element_count": 48,
+        "entity_count": 4,
+        "rss_mb": null,
+        "peak_rss_mb": null,
+        "wall_s_incl_startup": 0.1573963000009826
+      },
+      "geometry_cold": {
+        "stage": "geometry",
+        "mode": "cold",
+        "source": "D:\\CODEX-IFC\\.tmp\\bench\\viewer_smoke.ifc",
+        "total_s": 0.02286890000323183,
+        "stream_s": 0.021048700000392273,
+        "first_chunk_s": 0.020254700000805315,
+        "serialize_s": 0.0006066999994800426,
+        "elements": 3,
+        "chunk_count": 1,
+        "vertices": 24,
+        "triangles": 36,
+        "cache_bytes": 828,
+        "timeline": [
+          {
+            "chunk": 0,
+            "t_s": 0.020888300001388416,
+            "elements_total": 3,
+            "bytes": 828
+          }
+        ],
+        "rss_mb": null,
+        "peak_rss_mb": null,
+        "wall_s_incl_startup": 3.032428299997264
+      },
+      "geometry_warm": {
+        "stage": "geometry",
+        "mode": "warm",
+        "source": "D:\\CODEX-IFC\\.tmp\\bench\\viewer_smoke.ifc",
+        "total_s": 0.013903700000810204,
+        "chunk_read_s": 0.006184400001075119,
+        "chunk_deserialize_s": 8.739999975659885e-05,
+        "chunk_count": 1,
+        "vertices": 24,
+        "triangles": 36,
+        "rss_mb": null,
+        "peak_rss_mb": null,
+        "wall_s_incl_startup": 0.7235042000029352
+      }
+    }
+  ],
+  "ifcopenshell": "0.8.5"
+}

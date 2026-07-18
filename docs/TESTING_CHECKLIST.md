@@ -71,7 +71,8 @@ Use this checklist before release, before portable build delivery, and after cha
 - [ ] Reordered rows import correctly.
 - [ ] Missing `STEP ID` rows are skipped and reported.
 - [ ] Unknown `STEP ID` rows are skipped and reported.
-- [ ] Duplicate `STEP ID` rows are skipped or handled deterministically and reported.
+- [ ] Duplicate `STEP ID` rows reject the workbook before import.
+- [ ] Duplicate normalized headers reject the workbook before import.
 - [ ] Read-only column edits are ignored.
 - [ ] Blank cells mean no change.
 - [ ] `<CLEAR>` clears only supported fields and is reported.
@@ -79,8 +80,11 @@ Use this checklist before release, before portable build delivery, and after cha
 - [ ] `<CLEAR>` clears existing IFC value.
 - [ ] Read-only edits are ignored.
 - [ ] Unknown `STEP ID` is skipped and reported.
-- [ ] Invalid boolean values are skipped and reported.
-- [ ] Invalid numeric values are skipped and reported.
+- [ ] Existing boolean/logical values preserve their IFC type; invalid values are skipped and reported.
+- [ ] Existing numeric/measure values preserve type and unit; invalid values are skipped and reported.
+- [ ] Workbook source fingerprint, STEP ID, GlobalId, and IFC class conflicts are detected before mutation.
+- [ ] Formula cells in editable columns are rejected or handled by an explicit documented policy.
+- [ ] Failed import leaves Source IFC and any existing Output IFC unchanged.
 - [ ] Existing editable values are updated correctly.
 - [ ] Missing Psets/properties behavior matches the documented contract and is reported.
 - [ ] Output IFC is written to a different path than Source IFC.
@@ -91,6 +95,7 @@ Use this checklist before release, before portable build delivery, and after cha
 - [ ] Viewer tab opens without white screen on normal model.
 - [ ] Viewer startup retries renderer creation before surfacing error.
 - [ ] Model loads in embedded viewer.
+- [x] Stale snapshot cache is ignored after a snapshot schema bump or source-file change.
 - [ ] Structure tree loads in the background.
 - [ ] Structure tree stays visible after loading a new IFC model.
 - [ ] UI remains responsive while structure loads.
@@ -138,13 +143,22 @@ Use this checklist before release, before portable build delivery, and after cha
 
 ## 11. Large model checks
 
-Use at least one large real model.
+Use at least one large real model. The 100k/500k/1M performance budgets and measurement plan are defined in `docs/audit/LARGE_IFC_PERFORMANCE_AUDIT.md`; they are targets, not confirmed current capacity.
 
 - [ ] Structure tree does not freeze UI for unacceptable time.
 - [ ] Selection remains responsive after metadata cache warms up.
 - [ ] Zoom to selection works or fails gracefully.
 - [ ] Processing report remains readable.
 - [ ] Memory usage is acceptable for target machines.
+
+## 11.1 IFC preservation checks
+
+- [ ] **GAP:** Type assignments remain unless an explicitly enabled destructive policy removes them.
+- [ ] **GAP:** Material associations remain unless an explicitly enabled destructive policy removes them.
+- [ ] **GAP:** Presentation layers remain unless an explicitly enabled destructive policy removes them.
+- [ ] **GAP:** Custom and unsupported entities/attributes survive a no-op round-trip.
+- [ ] **GAP:** Equivalent IFC2x3 and IFC4 fixtures preserve identity, values, units, and relationships.
+- [ ] **GAP:** Validation produces deterministic results and does not mutate the model.
 
 ## 12. Portable build
 

@@ -1,0 +1,290 @@
+{
+  "label": "real-models",
+  "timestamp": "2026-07-17T06:09:08.370243+00:00",
+  "git_rev": "efd9492",
+  "python": "3.12.13",
+  "platform": "Windows-11-10.0.26200-SP0",
+  "machine": "AMD64",
+  "cpu_count": 16,
+  "models": [
+    {
+      "source": "D:\\CODEX-IFC\\source\\Кіпр_1_Р_АР_High.ifc",
+      "bench_copy": "D:\\CODEX-IFC\\.tmp\\bench\\Кіпр_1_Р_АР_High.ifc",
+      "probe": {
+        "stage": "probe",
+        "source": "D:\\CODEX-IFC\\.tmp\\bench\\Кіпр_1_Р_АР_High.ifc",
+        "file_size_mb": 370.3029270172119,
+        "ifc_schema": "IFC4",
+        "step_entity_count": 3569695,
+        "scan_s": 0.5013851000003342,
+        "wall_s_incl_startup": 0.6354408000006515
+      },
+      "structure_cold": {
+        "stage": "structure",
+        "source": "D:\\CODEX-IFC\\.tmp\\bench\\Кіпр_1_Р_АР_High.ifc",
+        "cache_hit": false,
+        "load_cached_s": 0.000628800000413321,
+        "build_s": 18.861856499999703,
+        "write_s": 0.9083282000028703,
+        "total_s": 19.771433400001115,
+        "snapshot_bytes": 32603100,
+        "element_count": 2986681,
+        "entity_count": 24550,
+        "rss_mb": 756.48046875,
+        "peak_rss_mb": 2723.7109375,
+        "wall_s_incl_startup": 20.0755997999986
+      },
+      "structure_warm": {
+        "stage": "structure",
+        "source": "D:\\CODEX-IFC\\.tmp\\bench\\Кіпр_1_Р_АР_High.ifc",
+        "cache_hit": true,
+        "load_cached_s": 0.5740449000004446,
+        "build_s": 0.0,
+        "write_s": 0.0,
+        "total_s": 0.5740470000018831,
+        "snapshot_bytes": 32603100,
+        "element_count": 2986681,
+        "entity_count": 24550,
+        "rss_mb": 204.1171875,
+        "peak_rss_mb": 267.7890625,
+        "wall_s_incl_startup": 0.8158885999982886
+      },
+      "geometry_cold": {
+        "stage": "geometry",
+        "mode": "cold",
+        "source": "D:\\CODEX-IFC\\.tmp\\bench\\Кіпр_1_Р_АР_High.ifc",
+        "total_s": 68.81615700000111,
+        "stream_s": 68.81229330000133,
+        "first_chunk_s": 29.836288999998942,
+        "serialize_s": 0.6184240000038699,
+        "elements": 24292,
+        "chunk_count": 7,
+        "vertices": 3952533,
+        "triangles": 7739951,
+        "cache_bytes": 140603442,
+        "timeline": [
+          {
+            "chunk": 0,
+            "t_s": 29.856273199999123,
+            "elements_total": 4000,
+            "bytes": 11348358
+          },
+          {
+            "chunk": 1,
+            "t_s": 36.27317160000166,
+            "elements_total": 8000,
+            "bytes": 40994511
+          },
+          {
+            "chunk": 2,
+            "t_s": 39.16909310000119,
+            "elements_total": 12000,
+            "bytes": 35003746
+          },
+          {
+            "chunk": 3,
+            "t_s": 40.51474420000159,
+            "elements_total": 16000,
+            "bytes": 13019252
+          },
+          {
+            "chunk": 4,
+            "t_s": 42.58716329999879,
+            "elements_total": 20000,
+            "bytes": 18928051
+          },
+          {
+            "chunk": 5,
+            "t_s": 44.78740319999997,
+            "elements_total": 24000,
+            "bytes": 18099912
+          },
+          {
+            "chunk": 6,
+            "t_s": 47.73931540000194,
+            "elements_total": 24292,
+            "bytes": 3209612
+          }
+        ],
+        "rss_mb": 173.12109375,
+        "peak_rss_mb": 5891.98046875,
+        "wall_s_incl_startup": 69.65789550000045
+      },
+      "geometry_warm": {
+        "stage": "geometry",
+        "mode": "warm",
+        "source": "D:\\CODEX-IFC\\.tmp\\bench\\Кіпр_1_Р_АР_High.ifc",
+        "total_s": 0.19501749999835738,
+        "chunk_read_s": 0.12488340000345488,
+        "chunk_deserialize_s": 0.05828509999628295,
+        "chunk_count": 7,
+        "vertices": 3952533,
+        "triangles": 7739951,
+        "rss_mb": 102.34765625,
+        "peak_rss_mb": 206.7890625,
+        "wall_s_incl_startup": 0.9574460000003455
+      }
+    },
+    {
+      "source": "D:\\CODEX-IFC\\source\\Кіпр 1_КР_Р_150726.ifc",
+      "bench_copy": "D:\\CODEX-IFC\\.tmp\\bench\\Кіпр 1_КР_Р_150726.ifc",
+      "probe": {
+        "stage": "probe",
+        "source": "D:\\CODEX-IFC\\.tmp\\bench\\Кіпр 1_КР_Р_150726.ifc",
+        "file_size_mb": 180.07372951507568,
+        "ifc_schema": "IFC4",
+        "step_entity_count": 2050304,
+        "scan_s": 0.1907407999970019,
+        "wall_s_incl_startup": 0.32283539999843924
+      },
+      "structure_cold": {
+        "stage": "structure",
+        "source": "D:\\CODEX-IFC\\.tmp\\bench\\Кіпр 1_КР_Р_150726.ifc",
+        "cache_hit": false,
+        "load_cached_s": 0.0007382000003417488,
+        "build_s": 18.148509999999078,
+        "write_s": 1.4053755999993882,
+        "total_s": 19.55543270000271,
+        "snapshot_bytes": 71682179,
+        "element_count": 746793,
+        "entity_count": 57253,
+        "rss_mb": 1053.45703125,
+        "peak_rss_mb": 1836.87890625,
+        "wall_s_incl_startup": 19.981551200002286
+      },
+      "structure_warm": {
+        "stage": "structure",
+        "source": "D:\\CODEX-IFC\\.tmp\\bench\\Кіпр 1_КР_Р_150726.ifc",
+        "cache_hit": true,
+        "load_cached_s": 1.288707899999281,
+        "build_s": 0.0,
+        "write_s": 0.0,
+        "total_s": 1.2887100000007194,
+        "snapshot_bytes": 71682179,
+        "element_count": 746793,
+        "entity_count": 57253,
+        "rss_mb": 402.52734375,
+        "peak_rss_mb": 540.796875,
+        "wall_s_incl_startup": 1.6251230999987456
+      },
+      "geometry_cold": {
+        "stage": "geometry",
+        "mode": "cold",
+        "source": "D:\\CODEX-IFC\\.tmp\\bench\\Кіпр 1_КР_Р_150726.ifc",
+        "total_s": 85.95229319999999,
+        "stream_s": 85.94795999999769,
+        "first_chunk_s": 29.31468689999747,
+        "serialize_s": 3.8197575000049255,
+        "elements": 55383,
+        "chunk_count": 14,
+        "vertices": 18260877,
+        "triangles": 36346258,
+        "cache_bytes": 655952837,
+        "timeline": [
+          {
+            "chunk": 0,
+            "t_s": 29.483400599998276,
+            "elements_total": 4000,
+            "bytes": 36793593
+          },
+          {
+            "chunk": 1,
+            "t_s": 34.22307319999891,
+            "elements_total": 8000,
+            "bytes": 53214068
+          },
+          {
+            "chunk": 2,
+            "t_s": 39.39383810000072,
+            "elements_total": 12000,
+            "bytes": 64974109
+          },
+          {
+            "chunk": 3,
+            "t_s": 41.03283340000053,
+            "elements_total": 16000,
+            "bytes": 22437202
+          },
+          {
+            "chunk": 4,
+            "t_s": 44.689699499998824,
+            "elements_total": 20000,
+            "bytes": 38049727
+          },
+          {
+            "chunk": 5,
+            "t_s": 53.14167069999894,
+            "elements_total": 24000,
+            "bytes": 102647877
+          },
+          {
+            "chunk": 6,
+            "t_s": 57.762159599998995,
+            "elements_total": 28000,
+            "bytes": 55683466
+          },
+          {
+            "chunk": 7,
+            "t_s": 60.22030369999993,
+            "elements_total": 32000,
+            "bytes": 32608501
+          },
+          {
+            "chunk": 8,
+            "t_s": 62.88194529999964,
+            "elements_total": 36000,
+            "bytes": 25846053
+          },
+          {
+            "chunk": 9,
+            "t_s": 65.94592990000092,
+            "elements_total": 40000,
+            "bytes": 35495112
+          },
+          {
+            "chunk": 10,
+            "t_s": 67.50243549999868,
+            "elements_total": 44000,
+            "bytes": 13736476
+          },
+          {
+            "chunk": 11,
+            "t_s": 73.32593869999982,
+            "elements_total": 48000,
+            "bytes": 62526873
+          },
+          {
+            "chunk": 12,
+            "t_s": 77.91500029999952,
+            "elements_total": 52000,
+            "bytes": 57353832
+          },
+          {
+            "chunk": 13,
+            "t_s": 81.87829749999946,
+            "elements_total": 55383,
+            "bytes": 54585948
+          }
+        ],
+        "rss_mb": 167.12890625,
+        "peak_rss_mb": 2608.359375,
+        "wall_s_incl_startup": 87.02937459999885
+      },
+      "geometry_warm": {
+        "stage": "geometry",
+        "mode": "warm",
+        "source": "D:\\CODEX-IFC\\.tmp\\bench\\Кіпр 1_КР_Р_150726.ifc",
+        "total_s": 0.5431898000024376,
+        "chunk_read_s": 0.34654130000490113,
+        "chunk_deserialize_s": 0.18202459999156417,
+        "chunk_count": 14,
+        "vertices": 18260877,
+        "triangles": 36346258,
+        "rss_mb": 200.546875,
+        "peak_rss_mb": 345.19921875,
+        "wall_s_incl_startup": 1.2866046000017377
+      }
+    }
+  ],
+  "ifcopenshell": "0.8.5"
+}

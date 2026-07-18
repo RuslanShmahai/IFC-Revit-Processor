@@ -34,11 +34,6 @@ D:\CODEX-IFC\
 - `open_ifc_ui.bat` - development fallback launcher.
 - `portable\REVIT-IFC Processor\REVIT-IFC Processor.exe` - portable end-user launcher.
 
-## Legacy files
-
-- `process_ifc_run.py` - legacy duplicate of the processing script.
-- `process_ifc_v5.py` / `process_ifc_v6.py` - historical snapshots.
-
 ## Current stack
 
 - Python.

@@ -19,6 +19,7 @@ from native_geometry_stream import (
     EntityRange,
     GeometryChunk,
     GeometryGroup,
+    bucket_ifc_type,
     concat_chunks_into_full_groups,
     deserialize_chunk,
     serialize_chunk,
@@ -26,10 +27,27 @@ from native_geometry_stream import (
 )
 
 
-def _build_fixture(path: Path) -> dict[str, int]:
+def _totals_by_ifc_type(merged: dict[str, GeometryGroup]) -> dict[str, dict[str, object]]:
+    """Aggregate per-material bucket groups ("IFCWALL|#rrggbb|a.aa") back to
+    per-IFC-type totals, since stream v2 keys groups by material bucket."""
+    totals: dict[str, dict[str, object]] = {}
+    for name, group in merged.items():
+        agg = totals.setdefault(
+            bucket_ifc_type(name), {"vertex_count": 0, "index_count": 0, "range_count": 0, "entity_ids": set()}
+        )
+        agg["vertex_count"] += group.vertex_count
+        agg["index_count"] += group.index_count
+        agg["range_count"] += len(group.entity_ranges)
+        agg["entity_ids"].update(rng.entity_id for rng in group.entity_ranges)
+    return totals
+
+
+def _build_fixture(path: Path, *, with_member: bool = False) -> dict[str, int]:
     """Build a minimal real IFC4 file with tessellatable geometry: two walls and
     one column, so grouping (2 IFCWALL + 1 IFCCOLUMN) and multi-chunk merging can
-    be exercised meaningfully. Returns {ifc_class: expected_element_count}."""
+    be exercised meaningfully. with_member=True adds one IfcMember - a class
+    outside PRIORITY_TYPES - for priority-order tests.
+    Returns {ifc_class: expected_element_count}."""
     f = ifcopenshell.file(schema="IFC4")
     project = ifcopenshell.api.root.create_entity(f, ifc_class="IfcProject", name="Test")
     ifcopenshell.api.unit.assign_unit(f)
@@ -65,8 +83,23 @@ def _build_fixture(path: Path) -> dict[str, int]:
     )
     ifcopenshell.api.geometry.assign_representation(f, product=column, representation=column_rep)
 
+    counts = {"IFCWALL": 2, "IFCCOLUMN": 1}
+    if with_member:
+        member = ifcopenshell.api.root.create_entity(f, ifc_class="IfcMember", name="Member1")
+        ifcopenshell.api.spatial.assign_container(f, products=[member], relating_structure=storey)
+        member_rep = ifcopenshell.api.geometry.add_profile_representation(
+            f,
+            context=body,
+            profile=f.create_entity(
+                "IfcRectangleProfileDef", ProfileType="AREA", XDim=0.1, YDim=0.1
+            ),
+            depth=2.0,
+        )
+        ifcopenshell.api.geometry.assign_representation(f, product=member, representation=member_rep)
+        counts["IFCMEMBER"] = 1
+
     f.write(str(path))
-    return {"IFCWALL": 2, "IFCCOLUMN": 1}
+    return counts
 
 
 def test_stream_geometry_groups_by_type_and_matches_single_shot(tmp_path: Path) -> None:
@@ -81,11 +114,12 @@ def test_stream_geometry_groups_by_type_and_matches_single_shot(tmp_path: Path) 
     assert chunks[-1].is_final
 
     merged = concat_chunks_into_full_groups(chunks)
-    assert set(merged.keys()) == set(expected_counts.keys())
+    totals = _totals_by_ifc_type(merged)
+    assert set(totals.keys()) == set(expected_counts.keys())
 
     for type_name, expected_count in expected_counts.items():
-        group = merged[type_name]
-        assert len(group.entity_ranges) == expected_count
+        assert totals[type_name]["range_count"] == expected_count
+    for group in merged.values():
         # Every entity's index range must be fully inside the group's own index buffer.
         for rng in group.entity_ranges:
             assert 0 <= rng.index_start
@@ -100,10 +134,11 @@ def test_stream_geometry_groups_by_type_and_matches_single_shot(tmp_path: Path) 
     single_chunk = []
     stream_geometry(source, on_chunk=single_chunk.append, num_threads=1, elements_per_chunk=10_000)
     single_merged = concat_chunks_into_full_groups(single_chunk)
-    for type_name in expected_counts:
-        assert merged[type_name].vertex_count == single_merged[type_name].vertex_count
-        assert merged[type_name].index_count == single_merged[type_name].index_count
-        assert len(merged[type_name].entity_ranges) == len(single_merged[type_name].entity_ranges)
+    assert set(merged.keys()) == set(single_merged.keys())
+    for bucket_name in merged:
+        assert merged[bucket_name].vertex_count == single_merged[bucket_name].vertex_count
+        assert merged[bucket_name].index_count == single_merged[bucket_name].index_count
+        assert len(merged[bucket_name].entity_ranges) == len(single_merged[bucket_name].entity_ranges)
 
 
 def test_stream_geometry_entity_ranges_map_back_to_correct_entities(tmp_path: Path) -> None:
@@ -112,10 +147,10 @@ def test_stream_geometry_entity_ranges_map_back_to_correct_entities(tmp_path: Pa
 
     chunks = []
     stream_geometry(source, on_chunk=chunks.append, num_threads=1, elements_per_chunk=1)
-    merged = concat_chunks_into_full_groups(chunks)
+    totals = _totals_by_ifc_type(concat_chunks_into_full_groups(chunks))
 
-    wall_ids = {rng.entity_id for rng in merged["IFCWALL"].entity_ranges}
-    column_ids = {rng.entity_id for rng in merged["IFCCOLUMN"].entity_ranges}
+    wall_ids = totals["IFCWALL"]["entity_ids"]
+    column_ids = totals["IFCCOLUMN"]["entity_ids"]
     assert len(wall_ids) == 2
     assert len(column_ids) == 1
     assert wall_ids.isdisjoint(column_ids)
@@ -163,6 +198,92 @@ def test_serialize_deserialize_chunk_roundtrip() -> None:
     assert column.verts.size == 0
     assert column.indices.size == 0
     assert column.entity_ranges == []
+
+
+def test_stream_geometry_priority_classes_come_before_others(tmp_path: Path) -> None:
+    source = tmp_path / "mini.ifc"
+    expected = _build_fixture(source, with_member=True)
+
+    chunks: list[GeometryChunk] = []
+    total = stream_geometry(
+        source, on_chunk=chunks.append, num_threads=1, elements_per_chunk=1, first_chunk_elements=1
+    )
+    assert total == sum(expected.values())
+    assert chunks[-1].is_final
+
+    def chunk_types(chunk: GeometryChunk) -> set[str]:
+        return {bucket_ifc_type(name) for name in chunk.groups}
+
+    member_chunks = [i for i, c in enumerate(chunks) if "IFCMEMBER" in chunk_types(c)]
+    priority_chunks = [i for i, c in enumerate(chunks) if chunk_types(c) & {"IFCWALL", "IFCCOLUMN"}]
+    assert member_chunks, "IfcMember must still be extracted (second pass)"
+    assert priority_chunks, "priority classes must be extracted (first pass)"
+    assert max(priority_chunks) < min(member_chunks), "all priority geometry must stream before non-priority"
+
+    totals = _totals_by_ifc_type(concat_chunks_into_full_groups(chunks))
+    assert {name: agg["range_count"] for name, agg in totals.items()} == expected
+
+
+def test_stream_geometry_two_pass_equivalent_to_single_pass(tmp_path: Path) -> None:
+    source = tmp_path / "mini.ifc"
+    expected = _build_fixture(source, with_member=True)
+
+    two_pass: list[GeometryChunk] = []
+    stream_geometry(source, on_chunk=two_pass.append, num_threads=1, elements_per_chunk=2)
+    single_pass: list[GeometryChunk] = []
+    stream_geometry(
+        source, on_chunk=single_pass.append, num_threads=1, elements_per_chunk=2, priority_types=[]
+    )
+
+    totals_two = _totals_by_ifc_type(concat_chunks_into_full_groups(two_pass))
+    totals_one = _totals_by_ifc_type(concat_chunks_into_full_groups(single_pass))
+    assert set(totals_two) == set(totals_one) == set(expected)
+    for type_name in expected:
+        assert totals_two[type_name]["vertex_count"] == totals_one[type_name]["vertex_count"]
+        assert totals_two[type_name]["index_count"] == totals_one[type_name]["index_count"]
+        assert totals_two[type_name]["entity_ids"] == totals_one[type_name]["entity_ids"]
+
+
+def test_stream_geometry_cancel_between_passes_stops_before_second_pass(tmp_path: Path) -> None:
+    source = tmp_path / "mini.ifc"
+    _build_fixture(source, with_member=True)
+
+    chunks: list[GeometryChunk] = []
+    processed_priority = 3  # 2 walls + 1 column tessellate in pass 1
+
+    def should_cancel() -> bool:
+        return sum(c.elements_in_chunk for c in chunks) >= processed_priority
+
+    total = stream_geometry(
+        source, on_chunk=chunks.append, num_threads=1, elements_per_chunk=1, first_chunk_elements=1,
+        should_cancel=should_cancel,
+    )
+    assert total <= processed_priority + 1
+    assert all(
+        "IFCMEMBER" not in {bucket_ifc_type(name) for name in c.groups} for c in chunks
+    ), "cancelled run must not start the second pass"
+    assert not any(c.is_final for c in chunks), "cancelled run must never emit a final chunk"
+
+
+def test_stream_v2_bucket_keys_carry_material_color(tmp_path: Path) -> None:
+    """Stream v2 groups are material buckets: with apply-default-materials every
+    element gets a style, so every key must be "TYPE|#rrggbb|a.aa" and
+    bucket_ifc_type() must recover the bare IFC class."""
+    import re
+
+    source = tmp_path / "mini.ifc"
+    expected_counts = _build_fixture(source)
+
+    chunks: list[GeometryChunk] = []
+    stream_geometry(source, on_chunk=chunks.append, num_threads=1)
+    merged = concat_chunks_into_full_groups(chunks)
+
+    key_pattern = re.compile(r"^(IFC[A-Z0-9]+)\|#[0-9a-f]{6}\|[01]\.\d{2}$")
+    for name in merged:
+        match = key_pattern.match(name)
+        assert match, f"bucket key without material color: {name!r}"
+        assert bucket_ifc_type(name) == match.group(1)
+    assert {bucket_ifc_type(name) for name in merged} == set(expected_counts)
 
 
 def test_serialize_real_extraction_chunks_roundtrip(tmp_path: Path) -> None:

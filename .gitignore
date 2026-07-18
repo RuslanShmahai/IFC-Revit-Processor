@@ -18,6 +18,7 @@ __pycache__/
 
 # Tool cache
 .cache/
+graphify-out/
 
 # Build artifacts and processing output
 build/

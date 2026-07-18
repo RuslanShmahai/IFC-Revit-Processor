@@ -8,7 +8,7 @@ from PySide6.QtCore import QObject, Signal, Slot
 try:
     from PySide6.QtWebEngineCore import QWebEnginePage
 except ImportError:  # pragma: no cover - fallback for stripped builds
-    QWebEnginePage = None
+    QWebEnginePage = None  # type: ignore[assignment,misc]
 
 
 class ViewerBridge(QObject):
@@ -31,7 +31,7 @@ class ViewerBridge(QObject):
         self.visibilityAction.emit(payload)
 
 
-class ViewerWebPage(QWebEnginePage if QWebEnginePage is not None else object):
+class ViewerWebPage(QWebEnginePage if QWebEnginePage is not None else object):  # type: ignore[misc]
     def __init__(self, console_sink: Callable[[str], None], parent: QObject | None = None) -> None:
         if QWebEnginePage is not None:
             super().__init__(parent)

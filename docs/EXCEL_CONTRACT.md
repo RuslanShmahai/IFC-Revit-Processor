@@ -1,5 +1,7 @@
 # Excel Contract v1
 
+> Implementation status, 2026-07-12: the current importer implements STEP ID matching, blank-as-no-change, `<CLEAR>`, conservative missing-Pset behavior, workbook/source provenance checks, duplicate STEP ID rejection, duplicate normalized header rejection, formula rejection in editable columns, typed boolean and supported numeric/quantity preservation, and atomic output replacement. Unsupported or invalid typed edits are skipped and written to the import report instead of being forced into text.
+
 ## 1. Purpose
 
 This document defines safe Excel export/import rules for REVIT-IFC Processor.
@@ -43,6 +45,7 @@ But sheet name alone must not be the only detection rule.
 | `ObjectType` | Recommended | Yes | Product/general attribute. |
 | `Tag` | Recommended | Yes | Identifier for model/drawings. |
 | `Description` | Recommended | Yes | Product/general attribute. |
+| `RebarScheduleNumber` | Recommended | Yes | General Attributes column used for reinforcing-bar schedules. |
 
 ## 5. Column groups
 
@@ -96,7 +99,15 @@ Example:
 Pset_WallCommon.IsExternal
 Pset_WallCommon.FireRating
 Manufacturer Information.ProductName
+Pset_Common.RebarLength
+Pset_Common.RebarDiameter
+Qto_BaseQuantities.RebarWeight
+Qto_BaseQuantities.RebarWeightPerMeter
 ```
+
+For reinforcing bars, `Qto_BaseQuantities.RebarWeight` is derived as
+`Pset_Common.RebarLength / 1000 * Qto_BaseQuantities.RebarWeightPerMeter`.
+`Pset_Common.RebarLength` remains stored in millimeters.
 
 The current exporter uses fixed groups from code rather than a generic `Other Psets` bucket.
 
@@ -149,6 +160,8 @@ Rebuilds and future changes must preserve these semantics and keep the regressio
 
 ## 8. Boolean semantics
 
+The importer preserves the existing IFC wrapper for supported boolean-like values.
+
 Accepted input values:
 
 | Excel value | IFC boolean meaning |
@@ -162,9 +175,16 @@ Accepted input values:
 | blank | no change |
 | `<CLEAR>` | clear value if field supports clearing |
 
-Invalid boolean values must be skipped and reported.
+Supported wrappers:
+
+- `IFCBOOLEAN`
+- `IFCLOGICAL`
+
+Invalid boolean values are skipped and reported.
 
 ## 9. Numeric semantics
+
+The importer preserves the existing IFC wrapper for supported numeric and quantity values when the edited value is safely parseable.
 
 Numeric import must preserve expected IFC value type where possible.
 
@@ -174,6 +194,12 @@ Rules:
 - units in the same cell should be rejected unless that field explicitly supports unit parsing;
 - comma/dot decimal handling must be consistent and documented;
 - invalid numeric values are skipped and reported.
+
+Supported MVP-safe cases:
+
+- integer-like IFC wrappers keep integer form;
+- real/measure-like IFC wrappers keep numeric form;
+- supported `Qto_BaseQuantities` values keep quantity numeric slots instead of being rewritten as text.
 
 ## 10. Missing Psets and properties
 
@@ -200,8 +226,25 @@ Import must:
 - find matching IFC entity;
 - skip rows with missing `STEP ID`;
 - skip rows with unknown `STEP ID`;
-- skip duplicate `STEP ID` rows unless a deterministic conflict rule exists;
+- reject duplicate `STEP ID` rows before mutation;
 - report all skipped rows.
+
+## 11.1 Provenance and identity preflight
+
+Export writes workbook metadata into the `Summary` sheet:
+
+- `Contract Version`
+- `Source Fingerprint`
+- `IFC Schema`
+- `Export Timestamp`
+
+Before any IFC mutation, import must reject the workbook if any of these safety checks fail:
+
+- workbook contract version is missing or unsupported;
+- source fingerprint does not match the current IFC file;
+- more than one editable `STEP ID` sheet is found;
+- `GlobalId` conflicts with the current IFC row;
+- `Actual IFC Class` conflicts with the current IFC row.
 
 ## 12. Import report
 
@@ -220,6 +263,11 @@ Import report must include:
 - unknown STEP IDs;
 - read-only edits ignored;
 - `<CLEAR>` operations;
+- workbook/source preflight errors;
+- duplicate `STEP ID` count where relevant;
+- duplicate normalized header error where relevant;
+- typed-value warnings where relevant;
+- output write status;
 - errors with tracebacks where relevant.
 
 Import writes two report files next to `Output IFC`:
@@ -231,6 +279,8 @@ The import stats dictionary should return these report paths when available:
 
 - `report_json`
 - `report_md`
+
+If import fails during preflight or during safe output write, the report is still written next to the requested output IFC path.
 
 ## 13. Export report
 
@@ -248,6 +298,9 @@ The export report currently includes:
 - `editable_headers`
 - `selected_groups`
 - `exported_groups`
+- `source_schema`
+- `source_fingerprint`
+- `contract_version`
 - `summary_entries`
 
 ## 14. Safety requirements

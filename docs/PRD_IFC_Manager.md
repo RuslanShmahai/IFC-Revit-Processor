@@ -35,6 +35,10 @@ The user needs a practical tool that cleans the IFC, exposes data for controlled
 
 Create a stable desktop workflow for preparing one IFC file exported from Revit into a cleaner, more structured and more usable IFC deliverable.
 
+The frozen MVP scope for this goal is defined in `docs/MVP_SCOPE.md`.
+
+New features must not be added to MVP without an explicit product decision.
+
 The MVP must focus on:
 
 - predictable one-file processing;
@@ -67,6 +71,8 @@ The following were previously listed as non-goals/Later items and are now confir
 - IDS (Information Delivery Specification) validation.
 
 These are intentionally NOT scoped for the current MVP cycle - they follow the phased plan in `docs/DECISIONS.md`, starting with proving the native viewer can load and navigate a full real-world model (target validation case: a ~388 MB / ~3.6M-entity architectural export) before editing and multi-model features are layered on.
+
+For current delivery work, treat `docs/MVP_SCOPE.md` as the authoritative MVP boundary and treat this PRD's future-scope notes as post-MVP unless the product owner explicitly changes the MVP definition.
 
 ## 5. Target users
 
@@ -306,6 +312,8 @@ Multi-IFC sessions, BCF and IDS validation are no longer permanent MVP exclusion
 
 ## 11. Roadmap
 
+Current viewer hardening work is tracked in `docs/audit/VIEWER_7_10_ROADMAP.md`.
+
 ### Stage 1 - Stabilize core
 
 - Harden file handling.
@@ -386,5 +394,3 @@ Short tagline:
 ```text
 IFC cleanup before coordination.
 ```
-
-

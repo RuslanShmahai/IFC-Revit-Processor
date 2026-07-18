@@ -24,7 +24,6 @@ class WorkspaceFileServer:
             return
 
         root = self.root
-        server_ref = self
 
         class Handler(BaseHTTPRequestHandler):
             def do_GET(self) -> None:  # noqa: N802
@@ -50,12 +49,29 @@ class WorkspaceFileServer:
                     self.send_header("Access-Control-Allow-Origin", "*")
                     self.send_header("Cache-Control", "no-store")
                     self.end_headers()
+                    # One whole-file read + one write instead of a 1 MB Python
+                    # loop: while geometry extraction saturates the process,
+                    # every loop iteration is another chance to lose the GIL,
+                    # and the per-iteration handoffs starved chunk downloads
+                    # for tens of seconds (measured on the 370 MB model).
+                    self.wfile.write(file_path.read_bytes())
+                    return
+
+                try:
+                    file_path = (root / parsed.path.lstrip("/")).resolve()
+                    file_path.relative_to(root)
+                except Exception:
+                    self.send_error(403, "Forbidden")
+                    return
+                if file_path.is_file():
+                    mime, _ = mimetypes.guess_type(str(file_path))
+                    self.send_response(200)
+                    self.send_header("Content-Type", mime or "application/octet-stream")
+                    self.send_header("Access-Control-Allow-Origin", "*")
+                    self.send_header("Cache-Control", "no-store")
+                    self.end_headers()
                     with file_path.open("rb") as fh:
-                        while True:
-                            chunk = fh.read(1024 * 1024)
-                            if not chunk:
-                                break
-                            self.wfile.write(chunk)
+                        self.wfile.write(fh.read())
                     return
 
                 self.send_error(404, "Not Found")

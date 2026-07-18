@@ -4,7 +4,6 @@ import importlib
 
 import pytest
 
-
 pytest.importorskip("PySide6")
 
 process_ifc_qt = importlib.import_module("process_ifc_qt")

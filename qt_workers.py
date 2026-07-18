@@ -11,13 +11,16 @@ from pathlib import Path
 
 from PySide6.QtCore import QObject, Signal
 
-from process_ifc_ui import ROOT, load_processor_class, load_xlsx_exporter
-from processing_report import build_processing_report_payload, write_processing_report_files
-
+from ifc_structure_index import IfcStructureIndex
+from process_ifc_ui import CACHE_ROOT, ROOT, load_processor_class, load_xlsx_exporter
+from processing_report import (
+    build_processing_report_payload,
+    write_processing_report_files,
+)
 
 XLSX_IMPORTER = ROOT / "scripts" / "import_ifc_elements_from_xlsx.py"
 IFC_BACKEND = ROOT / "ifc_backend.py"
-IFC_CACHE_DIR = ROOT / ".cache" / "ifc"
+IFC_CACHE_DIR = CACHE_ROOT / "ifc"
 
 
 def available_scripts() -> list[Path]:
@@ -228,6 +231,8 @@ class ExcelExportWorker(QObject):
 
     def run(self) -> None:
         try:
+            report_json = self.output.with_name(f"{self.output.stem}_export_report.json")
+            report_md = self.output.with_name(f"{self.output.stem}_export_report.md")
             self.log.emit(f"Excel export source: {self.source}\n")
             self.log.emit(f"Excel output: {self.output}\n")
             self.log.emit("Selected parameters:\n")
@@ -239,6 +244,8 @@ class ExcelExportWorker(QObject):
             self.log.emit(f"Rows exported: {rows_count:,}\n")
             self.log.emit(f"Columns: {columns_count:,}\n")
             self.log.emit(f"Created: {self.output}\n")
+            self.log.emit(f"Export report JSON: {report_json}\n")
+            self.log.emit(f"Export report MD: {report_md}\n")
             self.progress.emit(100.0, "Done")
             self.finished.emit(f"Готово. Excel-отчет сохранен: {self.output.name}")
         except Exception:
@@ -302,6 +309,6 @@ class StructureIndexWorker(QObject):
                 raise RuntimeError(message)
             cache_path = Path(proc.stdout.strip().splitlines()[-1])
             snapshot = json.loads(cache_path.read_text(encoding="utf-8"))
-            self.finished.emit(snapshot)
+            self.finished.emit({"snapshot": snapshot, "index": IfcStructureIndex.from_snapshot(snapshot)})
         except Exception as exc:
             self.failed.emit(str(exc))

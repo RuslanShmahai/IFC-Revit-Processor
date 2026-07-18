@@ -12,13 +12,14 @@ Steps:
   5.6 Fix invalid "Не верны данные ввода" names in IFCREINFORCINGBAR
   5.7 Remove duplicate Revit assemblies
   5.8 Hide internal helper psets
-  6.  Normalize Pset_Common  (add missing slots as $)
-  7.  Fill General Attributes.ObjectType  from the IFC entity's own ObjectType attr
-  8.  Fill Manufacturer Information Properties.ProductName  from element Name
-  9.  Apply manufacturer catalog mapping
-  10. Fill FALSE for IsExternal / Combustible / LoadBearing where empty
-  11. Remove remaining empty property values  ($  or  IFCTEXT(''))
-  11.5 Hide Trimble extra type/layer/material system groups
+  6.  Normalize rebar-specific values into Pset_Common / Qto_BaseQuantities
+  7.  Normalize Pset_Common  (add missing slots as $)
+  8.  Fill General Attributes.ObjectType  from the IFC entity's own ObjectType attr
+  9.  Fill Manufacturer Information Properties.ProductName  from element Name
+  10. Apply manufacturer catalog mapping
+  11. Fill FALSE for IsExternal / Combustible / LoadBearing where empty
+  12. Remove remaining empty property values  ($  or  IFCTEXT(''))
+  12.5 Hide Trimble extra type/layer/material system groups
       + Validation report
 
 Usage:
@@ -27,10 +28,13 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import json
 import re
 import time
 from collections import defaultdict
 from pathlib import Path
+
+from process_ifc_ui import ROOT
 
 # regex helpers
 ENTITY_RE = re.compile(r"^#(\d+)=(\w+)\((.*)\);")
@@ -82,10 +86,6 @@ def replace_nth_string(args: str, n: int, new_value: str) -> str:
         return args
     start, end = positions[n]
     return args[:start] + f"'{encode_ifc(new_value)}'" + args[end:]
-
-
-def escape_ifc(s: str) -> str:
-    return s.replace("'", "''")
 
 
 def split_args(s: str) -> list[str]:
@@ -147,6 +147,58 @@ def set_value_field(args: str, new_val: str) -> str:
     parts[2] = new_val
     return ",".join(parts)
 
+
+def prop_value_field(args: str) -> str:
+    parts = split_args(args)
+    return parts[2] if len(parts) >= 3 else "$"
+
+
+def parse_numeric_measure(expr: str) -> float | None:
+    text = expr.strip()
+    if not text or text == "$":
+        return None
+    match = re.search(r"\(([-0-9.]+)\)", text)
+    if match:
+        try:
+            return float(match.group(1))
+        except ValueError:
+            return None
+    try:
+        return float(text)
+    except ValueError:
+        return None
+
+
+def format_float(value: float, precision: int = 3) -> str:
+    text = f"{value:.{precision}f}"
+    text = text.rstrip("0").rstrip(".")
+    return text if text else "0"
+
+
+REBAR_DIAMETER_RE = re.compile(r"(?:Ø|⌀|D)\s*(\d+(?:[.,]\d+)?)", re.IGNORECASE)
+REBAR_GRADE_DIAMETER_RE = re.compile(r"\b(\d+(?:[.,]\d+)?)\s*[BВ]\d{3}\b", re.IGNORECASE)
+
+
+def parse_rebar_diameter_mm(*texts: str) -> float | None:
+    for text in texts:
+        if not text:
+            continue
+        m = re.search(r"\\X\\D8(\d{1,3})", text)
+        if m:
+            return float(m.group(1))
+        m = REBAR_DIAMETER_RE.search(text)
+        if m:
+            return float(m.group(1).replace(",", "."))
+        m = REBAR_GRADE_DIAMETER_RE.search(text)
+        if m:
+            return float(m.group(1).replace(",", "."))
+    return None
+
+
+def rebar_weight_per_meter_kg(diameter_mm: float) -> float:
+    # Standard steel rebar approximation: kg/m = d^2 / 162.
+    return (diameter_mm * diameter_mm) / 162.0
+
 # configuration
 
 NAME_RENAMES: dict[str, str] = {
@@ -161,44 +213,63 @@ VISIBLE_PSETS: frozenset[str] = frozenset({
     "Pset_Common",
     "Qto_BaseQuantities",
     "Manufacturer Information Properties",
+    "Pset_ReinforcingBarCommon",
+    "Pset_ReinforcingMeshCommon",
     "IfcMaterial",
+    "IfcSpatialContainer",
 })
 
 INTERNAL_PSETS: frozenset[str] = frozenset({
-    "IfcSpatialContainer",
 })
 
 ALLOWED_PSETS: frozenset[str] = VISIBLE_PSETS | INTERNAL_PSETS
 
 ALLOWED_PROPS: dict[str, frozenset[str]] = {
     "General Attributes": frozenset({
-        "IFC Class", "Name", "Description", "ObjectType", "Tag",
+        "IFC Class", "Name", "Description", "ObjectType", "Tag", "RebarScheduleNumber",
     }),
     "Pset_Common": frozenset({
         "LoadBearing", "OverallHeight", "FireRating", "ThermalTransmittance",
         "Reference", "IsExternal", "AcousticRating", "Status",
         "SurfaceSpreadOfFlame", "Combustible", "IsSprinklered", "IsInsulated",
         "Finish", "Span", "Slope",
+        "RebarLength", "RebarDiameter",
     }),
     "Qto_BaseQuantities": frozenset({
         "NetVolume", "GrossVolume", "Length", "Width", "Height", "Area",
         "CrossSectionArea", "Perimeter", "GrossFootprintArea", "NetFootprintArea",
         "GrossSideArea", "NetSideArea", "OuterSurfaceArea", "GrossWeight", "NetWeight",
+        "RebarWeight", "RebarWeightPerMeter",
     }),
     "Manufacturer Information Properties": frozenset({
         "Manufacturer", "ProductName", "ReferenceLink", "Description", "Article",
     }),
+    "Pset_ReinforcingBarCommon": frozenset({
+        "Reference", "Status", "BarLength",
+    }),
+    "Pset_ReinforcingMeshCommon": frozenset({
+        "Reference", "Status", "BarLength",
+    }),
     "IfcMaterial": frozenset({"Material", "Description"}),
-    "IfcSpatialContainer": frozenset({"Assembly"}),
+    "IfcSpatialContainer": frozenset({"Assembly", "Level"}),
 }
 
-GENERAL_ATTRS_ORDER = ["IFC Class", "Name", "Description", "ObjectType", "Tag"]
+REINFORCING_PRODUCT_TYPES: tuple[str, ...] = ("IFCREINFORCINGBAR", "IFCREINFORCINGMESH")
+
+GENERAL_ATTRS_ORDER = ["IFC Class", "Name", "Description", "ObjectType", "Tag", "RebarScheduleNumber"]
 PSET_COMMON_ORDER   = [
     "LoadBearing", "OverallHeight", "FireRating", "ThermalTransmittance",
     "Reference", "IsExternal", "AcousticRating", "Status",
     "SurfaceSpreadOfFlame", "Combustible", "IsSprinklered", "IsInsulated",
-    "Finish", "Span", "Slope",
+    "Finish", "Span", "Slope", "RebarLength", "RebarDiameter",
 ]
+
+PSET_COMMON_FORCE_BLANK = frozenset({
+    "LoadBearing", "OverallHeight", "FireRating", "ThermalTransmittance",
+    "Reference", "IsExternal", "AcousticRating", "Status",
+    "SurfaceSpreadOfFlame", "Combustible", "IsSprinklered", "IsInsulated",
+    "Span", "Slope",
+})
 MANUFACTURER_ORDER  = ["Manufacturer", "ProductName", "ReferenceLink", "Description", "Article"]
 
 BOOLEAN_FALSE_PROPS: frozenset[str] = frozenset({"IsExternal", "Combustible", "LoadBearing"})
@@ -218,70 +289,32 @@ NON_ELEMENT = frozenset({
     "IFCELEMENTQUANTITY", "IFCRELDEFINESBYPROPERTIES",
     "IFCRELAGGREGATES", "IFCRELCONTAINEDINSPATIALSTRUCTURE",
     "IFCRELASSIGNSTOGROUP", "IFCGROUP",
-    "IFCPROPERTYSINGLEVALUE",
 })
 
 TREE_EXCLUDED_PRODUCT_TYPES: frozenset[str] = frozenset({
     "IFCOPENINGELEMENT",
 })
 
-_HALFEN = (
-    "https://downloads.halfen.com/catalogues/de/media/catalogues/fixingsystems/"
-    "PB_Halfen_Cast-in_Channels_B_2025-01-EN.pdf"
-)
-CATALOG: dict[str, dict[str, str]] = {
-    "HKZ - GU 50/30 - 300":
-        {"ProductName": "HKZ - GU 50/30",   "Manufacturer": "Halfen",  "ReferenceLink": _HALFEN,
-         "Description": "HKZ - GU 50/30 - 300 - A4"},
-    "HST3 M12x95 20/-":
-        {"ProductName": "HST3 M12x95 20",   "Manufacturer": "Hilti",
-         "ReferenceLink": "www.hilti.de/r3987939", "Description": "HST3 M12x95 20"},
-    r"HST3 M12\X2\0445\X0\95 20/-":
-        {"ProductName": "HST3 M12x95 20",   "Manufacturer": "Hilti",
-         "ReferenceLink": "www.hilti.de/r3987939", "Description": "HST3 M12x95 20"},
-    "HTA-CE 50/30P-FV-150-KF":
-        {"ProductName": "HTA-CE 50/30",     "Manufacturer": "Halfen",  "ReferenceLink": _HALFEN,
-         "Description": "HTA-CE 50/30P-FV-150-KF"},
-    "HZA29/20-FV-150-KF":
-        {"ProductName": "HZA 29/20",        "Manufacturer": "Halfen",  "ReferenceLink": _HALFEN,
-         "Description": "HZA29/20-FV-150-KF"},
-    "HZA29_20-FV-150-Vf_X90Y0":
-        {"ProductName": "HZA29_20-FV-150-Vf", "Manufacturer": "Halfen", "ReferenceLink": _HALFEN,
-         "Description": "HZA29/20-FV-150-KF"},
-    "HZA29_20-FV-150-Vf_X90Y0 ":
-        {"ProductName": "HZA29_20-FV-150-Vf", "Manufacturer": "Halfen", "ReferenceLink": _HALFEN,
-         "Description": "HZA29/20-FV-150-KF"},
-    "HALFEN":
-        {"ProductName": "HZS 29/20",        "Manufacturer": "Halfen",  "ReferenceLink": _HALFEN,
-         "Description": "HZS 29/20-FV-150-KF"},
-    "I-Washer (14%) M16":
-        {"ProductName": "I-Washer DIN 435 17.5 (M16)", "Manufacturer": "Fabory",
-         "ReferenceLink": "https://www.fabory.com/en-GB/p/38540160001",
-         "Description": "I-Washer DIN 435 17.5 (M16)"},
-    "I-Washer (1.4%) M16":
-        {"ProductName": "I-Washer DIN 435 17.5 (M16)", "Manufacturer": "Fabory",
-         "ReferenceLink": "https://www.fabory.com/en-GB/p/38540160001",
-         "Description": "I-Washer DIN 435 17.5 (M16)"},
-    "Isokorb XT type Z-EI120-X120-H190-L100-5.2":
-        {"ProductName": "Isokorb XT type Z", "Manufacturer": "Schock",
-         "ReferenceLink": "https://www.schoeck.com/en/isokorb-xt-k",
-         "Description": "Isokorb XT type Z-EI120-X120-H190-L100-5.2"},
-    r"Isokorb\X\AE XT type Z-EI120-X120-H190-L100-5.2":
-        {"ProductName": "Isokorb XT type Z", "Manufacturer": "Schock",
-         "ReferenceLink": "https://www.schoeck.com/en/isokorb-xt-k",
-         "Description": "Isokorb XT type Z-EI120-X120-H190-L100-5.2"},
-    "MU M12 GV DIN EN ISO 4032":
-        {"ProductName": "MU M12",           "Manufacturer": "Halfen",  "ReferenceLink": _HALFEN,
-         "Description": "MU M12 GV DIN EN ISO 4032"},
-    "XT Typ K-M3-V2-REI120-CV35-X120-H190-6.0 L=500":
-        {"ProductName": "Isokorb XT type K", "Manufacturer": "Schock",
-         "ReferenceLink": "https://www.schoeck.com/en/isokorb-xt-k",
-         "Description": "Isokorb XT Typ K-M3-V2-REI120-CV35-X120-H190-6.0 L=500"},
-    "XT Typ K-M3-V2-REI120-CV35-X120-H190-6.0 L=1000":
-        {"ProductName": "Isokorb XT type K", "Manufacturer": "Schock",
-         "ReferenceLink": "https://www.schoeck.com/en/isokorb-xt-k",
-         "Description": "Isokorb XT Typ K-M3-V2-REI120-CV35-X120-H190-6.0 L=1000"},
-}
+def load_catalog() -> dict[str, dict[str, str]]:
+    """Load the manufacturer/hardware catalog used by apply_catalog().
+
+    Non-fatal by design: the catalog only enriches a handful of specific
+    fastener/connector names (Manufacturer/ProductName/ReferenceLink), it
+    never gates core structural data - a missing or malformed file just
+    means those specific elements keep whatever fill_product_name() already
+    set from the element's own IFC Name, matching this pipeline's general
+    "never crash on missing optional enrichment data" policy (see
+    spatial_templates.json's own optional-load-with-fallback convention).
+    """
+    path = ROOT / "manufacturer_catalog.json"
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except Exception:
+        print(f"Warning: manufacturer_catalog.json not found or invalid ({path}); catalog step will be a no-op.")
+        return {}
+
+
+CATALOG: dict[str, dict[str, str]] = load_catalog()
 
 
 class IfcProcessor:
@@ -323,7 +356,8 @@ class IfcProcessor:
                 ss = decoded_strings(self.raw_args[eid])
                 self._prop_name_cache[eid] = ss[0] if ss else ""
 
-        self._pset_rel_cache: "dict[int, list[int]] | None" = None
+        self._pset_rel_cache: dict[int, list[int]] | None = None
+        self._classification_rel_cache: dict[int, list[int]] | None = None
         self.visible_psets: set[str] | None = set(visible_psets) if visible_psets is not None else None
         self.visible_pset_props: dict[str, set[str]] | None = None
         self.spatial_name_overrides: dict[str, str] = {}
@@ -364,6 +398,16 @@ class IfcProcessor:
     def delete(self, eid: int) -> None:
         self.deleted.add(eid)
 
+    def _set_containment_objects(self, rel_eid: int, object_ids: list[int], storey_eid: int) -> None:
+        """Rewrite an IFCRELCONTAINEDINSPATIALSTRUCTURE so it contains exactly
+        `object_ids` under `storey_eid`. Name/Description are reset to `$`."""
+        args = self.raw_args[rel_eid]
+        refs = self.refs_by.get(rel_eid, [])
+        owner = refs[0] if refs else 0
+        prefix = args.split(f",#{owner},", 1)[0]
+        objs_str = ",".join(f"#{o}" for o in object_ids)
+        self.modify(rel_eid, f"{prefix},#{owner},$,$,({objs_str}),#{storey_eid}")
+
     def pset_name(self, pset_id: int) -> str:
         if pset_id in self._pset_name_cache:
             return self._pset_name_cache[pset_id]
@@ -392,6 +436,83 @@ class IfcProcessor:
                 rel[refs[-1]].extend(refs[1:-1])
         self._pset_rel_cache = dict(rel)
         return self._pset_rel_cache
+
+    def _classification_related_objects(self) -> dict[int, list[int]]:
+        """Reverse lookup: IfcClassificationReference/IfcClassification id ->
+        related object ids, built from IFCRELASSOCIATESCLASSIFICATION - same
+        RelatedObjects-list-plus-trailing-single-ref shape as
+        IFCRELDEFINESBYPROPERTIES (see _pset_related_objects). Read-only
+        display data for the Classification details tab; the core cleanup
+        pipeline never mutates these relationships, so unlike _pset_rel_cache
+        this never needs invalidating after a modify()."""
+        if self._classification_rel_cache is not None:
+            return self._classification_rel_cache
+        rel: dict[int, list[int]] = defaultdict(list)
+        for eid in self._by_type.get("IFCRELASSOCIATESCLASSIFICATION", []):
+            if eid in self.deleted:
+                continue
+            refs = self.refs_by.get(eid, [])
+            if len(refs) >= 2:
+                rel[refs[-1]].extend(refs[1:-1])
+        self._classification_rel_cache = dict(rel)
+        return self._classification_rel_cache
+
+    def _psets_by_object(self) -> dict[int, dict[str, int]]:
+        mapping: dict[int, dict[str, int]] = defaultdict(dict)
+        for pset_id, objs in self._pset_related_objects().items():
+            if pset_id in self.deleted:
+                continue
+            name = self.pset_name(pset_id)
+            if not name:
+                continue
+            for obj_eid in objs:
+                if obj_eid in self.deleted:
+                    continue
+                mapping[obj_eid].setdefault(name, pset_id)
+        return mapping
+
+    def _upsert_single_value_prop(self, pset_id: int, prop_name: str, value_expr: str) -> bool:
+        prop_refs = self.prop_refs_of(pset_id, "IFCPROPERTYSINGLEVALUE")
+        by_name = {self.prop_name(r): r for r in prop_refs}
+        if prop_name in by_name:
+            prop_id = by_name[prop_name]
+            new_args = set_value_field(self.raw_args[prop_id], value_expr)
+            if self.raw_args.get(prop_id, "") != new_args:
+                self.modify(prop_id, new_args)
+                return True
+            return False
+
+        new_id = self.add("IFCPROPERTYSINGLEVALUE", f"'{prop_name}',$,{value_expr},$")
+        prop_refs.append(new_id)
+        self.modify(pset_id, rewrite_last_list(self.raw_args[pset_id], prop_refs))
+        return True
+
+    def ensure_mass_unit_assigned(self) -> dict[str, int]:
+        mass_unit_id = next(
+            (
+                eid
+                for eid in self._by_type.get("IFCSIUNIT", [])
+                if ".MASSUNIT." in self.raw_args.get(eid, "")
+            ),
+            None,
+        )
+        created = 0
+        if mass_unit_id is None:
+            mass_unit_id = self.add("IFCSIUNIT", "*,.MASSUNIT.,.KILO.,.GRAM.")
+            created = 1
+
+        updated = 0
+        for assignment_id in self._by_type.get("IFCUNITASSIGNMENT", []):
+            if assignment_id in self.deleted:
+                continue
+            unit_refs = self.refs_by.get(assignment_id, [])
+            if mass_unit_id in unit_refs:
+                return {"mass_unit_created": created, "unit_assignments_updated": updated}
+            self.modify(assignment_id, rewrite_last_list(self.raw_args[assignment_id], unit_refs + [mass_unit_id]))
+            updated += 1
+            return {"mass_unit_created": created, "unit_assignments_updated": updated}
+
+        return {"mass_unit_created": created, "unit_assignments_updated": updated}
 
     def remove_groups(self) -> dict[str, int]:
         groups      = set(self._by_type.get("IFCGROUP", []))
@@ -524,16 +645,7 @@ class IfcProcessor:
                 self.delete(rel_id)
                 removed_extra += 1
                 continue
-            args      = self.raw_args[rel_id]
-            refs      = self.refs_by[rel_id]
-            owner     = refs[0] if refs else 0
-            objs_str  = ",".join(f"#{o}" for o in reassigned.get(storey, []))
-            prefix    = args.split(f",#{owner},", 1)[0]
-            new_args  = f"{prefix},#{owner},$,$,({objs_str}),#{storey}"
-            new_line  = f"#{rel_id}=IFCRELCONTAINEDINSPATIALSTRUCTURE({new_args});\n"
-            self.lines[self.line_idx[rel_id]] = new_line
-            self.raw_args[rel_id] = new_args
-            self.refs_by[rel_id]  = [int(r) for r in REF_RE.findall(new_args)]
+            self._set_containment_objects(rel_id, reassigned.get(storey, []), storey)
 
         return {
             "storeys":                           len(storey_names),
@@ -758,25 +870,9 @@ class IfcProcessor:
             if storey_eid not in storey_containment:
                 return
             rel_eid = storey_containment[storey_eid]
-            raw = self.raw_args[rel_eid]
-            refs = self.refs_by[rel_eid]
-            owner_ref = refs[0] if refs else owner_eid
-            prefix = raw.split(f",#{owner_ref},", 1)[0]
-            cur_objs = refs[1:-1]
+            cur_objs = self.refs_by[rel_eid][1:-1]
             new_objs = [o for o in cur_objs if o not in drop_eids] + [asm_eid]
-            objs_str = ",".join(f"#{o}" for o in new_objs)
-            new_raw = f"{prefix},#{owner_ref},$,$,({objs_str}),#{storey_eid}"
-            if rel_eid in self.line_idx:
-                self.lines[self.line_idx[rel_eid]] = (
-                    f"#{rel_eid}=IFCRELCONTAINEDINSPATIALSTRUCTURE({new_raw});\n"
-                )
-            else:
-                idx = self.new_line_idx[rel_eid]
-                self.new_lines[idx] = (
-                    f"#{rel_eid}=IFCRELCONTAINEDINSPATIALSTRUCTURE({new_raw});\n"
-                )
-            self.raw_args[rel_eid] = new_raw
-            self.refs_by[rel_eid] = [int(r) for r in REF_RE.findall(new_raw)]
+            self._set_containment_objects(rel_eid, new_objs, storey_eid)
 
         if not CREATE_PARENT_ASSEMBLIES:
             for raw in sorted(assembly_groups):
@@ -935,7 +1031,6 @@ class IfcProcessor:
             # значение IFCTEXT — это вторая декодированная строка
             if len(ds) < 2 or BAD not in ds[1]:
                 continue
-            new_val = f"{bar_info[bar_eid][0] if isinstance(bar_info[bar_eid], tuple) else bar_info[bar_eid]}:{bar_eid}"
             new_val = f"{bar_info[bar_eid]}:{bar_eid}"
             # Заменяем 2-ю строку в args (внутри IFCTEXT('...'))
             new_args = replace_nth_string(self.raw_args[prop_eid], 1, new_val)
@@ -986,11 +1081,9 @@ class IfcProcessor:
         for asm in revit_asm:
             info = agg_by_parent.get(asm)
             if not info:
-                to_remove.add(asm)
                 continue
             rel_eid, children = info
             if not children:
-                to_remove.add(asm)
                 continue
             if all((child_to_parents[c] - {asm}) for c in children):
                 to_remove.add(asm)
@@ -1027,28 +1120,222 @@ class IfcProcessor:
                 continue
             cur_objs = refs[1:-1]
             storey = refs[-1]
-            owner = refs[0] if refs else 0
             new_objs = [o for o in cur_objs if o not in to_remove]
             if len(new_objs) == len(cur_objs):
                 continue
-            raw = self.raw_args[rel_eid]
-            prefix = raw.split(f",#{owner},", 1)[0]
-            objs_str = ",".join(f"#{o}" for o in new_objs)
-            new_raw = f"{prefix},#{owner},$,$,({objs_str}),#{storey}"
-            if rel_eid in self.line_idx:
-                self.lines[self.line_idx[rel_eid]] = (
-                    f"#{rel_eid}=IFCRELCONTAINEDINSPATIALSTRUCTURE({new_raw});\n"
-                )
-            else:
-                idx = self.new_line_idx[rel_eid]
-                self.new_lines[idx] = (
-                    f"#{rel_eid}=IFCRELCONTAINEDINSPATIALSTRUCTURE({new_raw});\n"
-                )
-            self.raw_args[rel_eid] = new_raw
-            self.refs_by[rel_eid] = [int(r) for r in REF_RE.findall(new_raw)]
+            self._set_containment_objects(rel_eid, new_objs, storey)
 
         self._pset_rel_cache = None
         return {"revit_assemblies_removed": len(to_remove), "aggregates_removed": aggregates_removed}
+
+    def remove_assembly_children_from_storey_containment(self) -> dict[str, int]:
+        aggregated_children: set[int] = set()
+        assembly_ids = {
+            eid for eid in self._by_type.get("IFCELEMENTASSEMBLY", [])
+            if eid not in self.deleted
+        }
+        for rel_eid in self._by_type.get("IFCRELAGGREGATES", []):
+            if rel_eid in self.deleted:
+                continue
+            refs = self.refs_by.get(rel_eid, [])
+            if len(refs) < 3 or refs[1] not in assembly_ids:
+                continue
+            aggregated_children.update(
+                child for child in refs[2:]
+                if child not in self.deleted
+            )
+
+        if not aggregated_children:
+            return {"containments_updated": 0, "direct_assembly_children_removed": 0}
+
+        updated = removed = 0
+        for rel_eid in self._by_type.get("IFCRELCONTAINEDINSPATIALSTRUCTURE", []):
+            if rel_eid in self.deleted:
+                continue
+            refs = self.refs_by.get(rel_eid, [])
+            if len(refs) < 2:
+                continue
+            cur_objs = refs[1:-1]
+            storey = refs[-1]
+            new_objs = [obj for obj in cur_objs if obj not in aggregated_children]
+            if len(new_objs) == len(cur_objs):
+                continue
+            removed += len(cur_objs) - len(new_objs)
+            updated += 1
+            self._set_containment_objects(rel_eid, new_objs, storey)
+
+        return {"containments_updated": updated, "direct_assembly_children_removed": removed}
+
+    def remove_duplicate_aggregate_parents(self) -> dict[str, int]:
+        assembly_ids = {
+            eid for eid in self._by_type.get("IFCELEMENTASSEMBLY", [])
+            if eid not in self.deleted
+        }
+        child_to_parent_rels: dict[int, list[tuple[int, int]]] = defaultdict(list)
+        rel_children: dict[int, list[int]] = {}
+        rel_parent: dict[int, int] = {}
+        for rel_eid in self._by_type.get("IFCRELAGGREGATES", []):
+            if rel_eid in self.deleted:
+                continue
+            refs = self.refs_by.get(rel_eid, [])
+            if len(refs) < 3 or refs[1] not in assembly_ids:
+                continue
+            parent = refs[1]
+            children = [child for child in refs[2:] if child not in self.deleted]
+            rel_parent[rel_eid] = parent
+            rel_children[rel_eid] = children
+            for child in children:
+                child_to_parent_rels[child].append((parent, rel_eid))
+
+        def _parent_score(child: int, parent: int) -> tuple[int, int]:
+            child_type = self.types.get(child, "")
+            parent_text = " ".join(decoded_strings(self.raw_args.get(parent, ""))).lower()
+            score = 0
+            if "structural framing assembly" in parent_text:
+                score -= 10
+            if "generic models assembly" in parent_text:
+                score += 40
+            if "structural rebar assembly" in parent_text:
+                score += 80
+            if child_type in REINFORCING_PRODUCT_TYPES and "rebar" in parent_text:
+                score += 100
+            return (score, -parent)
+
+        keep_parent_by_child: dict[int, int] = {}
+        for child, pairs in child_to_parent_rels.items():
+            parents = sorted({parent for parent, _ in pairs})
+            if len(parents) <= 1:
+                continue
+            keep_parent_by_child[child] = max(parents, key=lambda parent: _parent_score(child, parent))
+
+        if not keep_parent_by_child:
+            return {
+                "duplicate_aggregate_children_resolved": 0,
+                "aggregate_child_refs_removed": 0,
+                "aggregate_rels_updated": 0,
+                "empty_aggregate_rels_deleted": 0,
+            }
+
+        removed_refs = updated_rels = deleted_rels = 0
+        for rel_eid, children in rel_children.items():
+            parent = rel_parent[rel_eid]
+            new_children = [
+                child for child in children
+                if keep_parent_by_child.get(child, parent) == parent
+            ]
+            if len(new_children) == len(children):
+                continue
+            removed_refs += len(children) - len(new_children)
+            if new_children:
+                self.modify(rel_eid, rewrite_last_list(self.raw_args[rel_eid], new_children))
+                updated_rels += 1
+            else:
+                self.delete(rel_eid)
+                deleted_rels += 1
+
+        return {
+            "duplicate_aggregate_children_resolved": len(keep_parent_by_child),
+            "aggregate_child_refs_removed": removed_refs,
+            "aggregate_rels_updated": updated_rels,
+            "empty_aggregate_rels_deleted": deleted_rels,
+        }
+
+    def normalize_reinforcing_bar_properties(self) -> dict[str, int]:
+        psets_by_object = self._psets_by_object()
+        length_filled = diameter_filled = wpm_filled = weight_filled = qto_created = 0
+
+        owner_eid = next(iter(self._by_type.get("IFCOWNERHISTORY", [])), 18)
+        reinforcing_ids = [
+            eid
+            for typ in REINFORCING_PRODUCT_TYPES
+            for eid in self._by_type.get(typ, [])
+        ]
+        for bar_id in reinforcing_ids:
+            if bar_id in self.deleted:
+                continue
+
+            obj_psets = psets_by_object.get(bar_id, {})
+            pset_common_id = obj_psets.get("Pset_Common")
+            if pset_common_id is None:
+                continue
+
+            rebar_length_mm = None
+            for prop_id in self.prop_refs_of(pset_common_id, "IFCPROPERTYSINGLEVALUE"):
+                if self.prop_name(prop_id) != "RebarLength":
+                    continue
+                value_expr = prop_value_field(self.raw_args[prop_id])
+                if value_expr != "$":
+                    rebar_length_mm = parse_numeric_measure(value_expr)
+                break
+
+            rebar_common_id = obj_psets.get("Pset_ReinforcingBarCommon") or obj_psets.get("Pset_ReinforcingMeshCommon")
+            if rebar_common_id is not None:
+                for prop_id in self.prop_refs_of(rebar_common_id, "IFCPROPERTYSINGLEVALUE"):
+                    if self.prop_name(prop_id) != "BarLength":
+                        continue
+                    value_expr = prop_value_field(self.raw_args[prop_id])
+                    if value_expr != "$":
+                        if self._upsert_single_value_prop(pset_common_id, "RebarLength", value_expr):
+                            length_filled += 1
+                        if rebar_length_mm is None:
+                            rebar_length_mm = parse_numeric_measure(value_expr)
+                    break
+
+            ds = decoded_strings(self.raw_args.get(bar_id, ""))
+            diameter_mm = parse_rebar_diameter_mm(*(ds[1:4]))
+            qto_id = obj_psets.get("Qto_BaseQuantities")
+            wpm: float | None = None
+            if qto_id is not None:
+                for prop_id in self.prop_refs_of(qto_id, "IFCPROPERTYSINGLEVALUE"):
+                    if self.prop_name(prop_id) != "RebarWeightPerMeter":
+                        continue
+                    wpm = parse_numeric_measure(prop_value_field(self.raw_args[prop_id]))
+                    break
+
+            if diameter_mm is not None:
+                diameter_expr = f"IFCLENGTHMEASURE({format_float(diameter_mm, 3)})"
+                if self._upsert_single_value_prop(pset_common_id, "RebarDiameter", diameter_expr):
+                    diameter_filled += 1
+
+                if qto_id is None:
+                    guid = self._make_guid(self.max_id * 1000 + bar_id)
+                    qto_id = self.add(
+                        "IFCPROPERTYSET",
+                        f"'{guid}',#{owner_eid},'Qto_BaseQuantities',$,()",
+                    )
+                    rel_guid = self._make_guid(self.max_id * 1000 + bar_id + 1)
+                    self.add(
+                        "IFCRELDEFINESBYPROPERTIES",
+                        f"'{rel_guid}',#{owner_eid},$,$,(#{bar_id}),#{qto_id}",
+                    )
+                    psets_by_object.setdefault(bar_id, {})["Qto_BaseQuantities"] = qto_id
+                    qto_created += 1
+
+                if wpm is None:
+                    wpm = rebar_weight_per_meter_kg(diameter_mm)
+                    wpm_expr = f"IFCMASSPERLENGTHMEASURE({format_float(wpm, 3)})"
+                    if self._upsert_single_value_prop(qto_id, "RebarWeightPerMeter", wpm_expr):
+                        wpm_filled += 1
+
+            if qto_id is not None and rebar_length_mm is not None and wpm is not None:
+                total_weight = (rebar_length_mm / 1000.0) * wpm
+                weight_expr = f"IFCMASSMEASURE({format_float(total_weight, 3)})"
+                if self._upsert_single_value_prop(qto_id, "RebarWeight", weight_expr):
+                    weight_filled += 1
+
+        unit_stats = self.ensure_mass_unit_assigned() if weight_filled else {
+            "mass_unit_created": 0,
+            "unit_assignments_updated": 0,
+        }
+        self._pset_rel_cache = None
+        return {
+            "rebar_length_filled": length_filled,
+            "rebar_diameter_filled": diameter_filled,
+            "rebar_weight_per_meter_filled": wpm_filled,
+            "rebar_weight_filled": weight_filled,
+            "qto_base_quantities_created": qto_created,
+            **unit_stats,
+        }
 
     def normalize_pset_common(self) -> dict[str, int]:
         pset_related = self._pset_related_objects()
@@ -1083,7 +1370,7 @@ class IfcProcessor:
                     ordered.append(existing[pn])
                 elif pn in fallback:
                     ordered.append(fallback[pn]); reused += 1
-                else:
+                elif pn in PSET_COMMON_FORCE_BLANK:
                     ordered.append(self.add("IFCPROPERTYSINGLEVALUE", f"'{pn}',$,$,$"))
                     added += 1
 
@@ -1250,14 +1537,25 @@ class IfcProcessor:
         removed = entities_deleted = updated = 0
         allowed_visible = self.visible_psets if self.visible_psets is not None else VISIBLE_PSETS
         allowed_groups = set(allowed_visible) | set(INTERNAL_PSETS)
+        preserve_empty_props: dict[str, set[str]] = {
+            "Pset_Common": {"RebarLength", "RebarDiameter"},
+            "Qto_BaseQuantities": {"RebarWeight", "RebarWeightPerMeter"},
+            "IfcSpatialContainer": {"Assembly", "Level"},
+        }
 
         for pset_id in self._by_type.get("IFCPROPERTYSET", []):
             if pset_id in self.deleted:
                 continue
-            if self.pset_name(pset_id) not in allowed_groups:
+            pset_name = self.pset_name(pset_id)
+            if pset_name not in allowed_groups:
                 continue
             orig = self.prop_refs_of(pset_id, "IFCPROPERTYSINGLEVALUE")
-            kept = [r for r in orig if not is_empty_value(self.raw_args.get(r, ""))]
+            preserve = preserve_empty_props.get(pset_name, set())
+            kept = [
+                r
+                for r in orig
+                if not is_empty_value(self.raw_args.get(r, "")) or self.prop_name(r) in preserve
+            ]
             for r in set(orig) - set(kept):
                 self.delete(r); entities_deleted += 1
             removed += len(orig) - len(kept)
@@ -1448,6 +1746,13 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="IFC post-processing pipeline.")
     parser.add_argument("source", type=Path, help="Source IFC file")
     parser.add_argument("output", type=Path, help="Output IFC file")
+    parser.add_argument(
+        "--destructive-trimble-cleanup",
+        action="store_true",
+        help="Also run step [12.5]: PERMANENTLY delete all IFCRELDEFINESBYTYPE, "
+        "IFCRELASSOCIATESMATERIAL and IFCPRESENTATIONLAYERASSIGNMENT relations "
+        "(Trimble extra-group cleanup). Off by default because it destroys data.",
+    )
     a = parser.parse_args()
 
     source = a.source.resolve()
@@ -1468,15 +1773,21 @@ def main() -> None:
         ("[5.5] Create assemblies from Assembly param",      proc.create_assemblies),
         ("[5.6] Fix invalid input names",                    proc.fix_invalid_input_names),
         ("[5.7] Remove duplicate Revit assemblies",          proc.remove_duplicate_assemblies),
+        ("[5.75] Remove assembly children from storeys",     proc.remove_assembly_children_from_storey_containment),
+        ("[5.76] Resolve duplicate aggregate parents",       proc.remove_duplicate_aggregate_parents),
         ("[5.8] Hide internal helper psets",                 proc.hide_internal_psets),
-        ("[6/11] Normalize Pset_Common",                     proc.normalize_pset_common),
-        ("[7/11] Fill General Attributes.ObjectType",        proc.fill_object_type),
-        ("[8/11] Fill Manufacturer Info.ProductName",        proc.fill_product_name),
-        ("[9/11] Apply manufacturer catalog",                proc.apply_catalog),
-        ("[10/11] Fill FALSE for boolean props",             proc.fill_boolean_false),
-        ("[11/11] Remove empty property values",             proc.remove_empty_properties),
-        ("[11.5] Hide Trimble extra system groups",          proc.hide_trimble_extra_groups),
+        ("[6/12] Normalize rebar-specific values",           proc.normalize_reinforcing_bar_properties),
+        ("[7/12] Normalize Pset_Common",                     proc.normalize_pset_common),
+        ("[8/12] Fill General Attributes.ObjectType",        proc.fill_object_type),
+        ("[9/12] Fill Manufacturer Info.ProductName",        proc.fill_product_name),
+        ("[10/12] Apply manufacturer catalog",               proc.apply_catalog),
+        ("[11/12] Fill FALSE for boolean props",             proc.fill_boolean_false),
+        ("[12/12] Remove empty property values",             proc.remove_empty_properties),
     ]
+    if a.destructive_trimble_cleanup:
+        steps.append(("[12.5] DESTRUCTIVE Trimble cleanup (type/layer/material relations)", proc.hide_trimble_extra_groups))
+    else:
+        print("  [12.5] Destructive Trimble cleanup: SKIPPED (enable with --destructive-trimble-cleanup)")
 
     for label, fn in steps:
         t = time.perf_counter()

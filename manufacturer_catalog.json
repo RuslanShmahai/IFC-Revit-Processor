@@ -1,0 +1,92 @@
+{
+  "HALFEN": {
+    "Description": "HZS 29/20-FV-150-KF",
+    "Manufacturer": "Halfen",
+    "ProductName": "HZS 29/20",
+    "ReferenceLink": "https://downloads.halfen.com/catalogues/de/media/catalogues/fixingsystems/PB_Halfen_Cast-in_Channels_B_2025-01-EN.pdf"
+  },
+  "HKZ - GU 50/30 - 300": {
+    "Description": "HKZ - GU 50/30 - 300 - A4",
+    "Manufacturer": "Halfen",
+    "ProductName": "HKZ - GU 50/30",
+    "ReferenceLink": "https://downloads.halfen.com/catalogues/de/media/catalogues/fixingsystems/PB_Halfen_Cast-in_Channels_B_2025-01-EN.pdf"
+  },
+  "HST3 M12\\X2\\0445\\X0\\95 20/-": {
+    "Description": "HST3 M12x95 20",
+    "Manufacturer": "Hilti",
+    "ProductName": "HST3 M12x95 20",
+    "ReferenceLink": "www.hilti.de/r3987939"
+  },
+  "HST3 M12x95 20/-": {
+    "Description": "HST3 M12x95 20",
+    "Manufacturer": "Hilti",
+    "ProductName": "HST3 M12x95 20",
+    "ReferenceLink": "www.hilti.de/r3987939"
+  },
+  "HTA-CE 50/30P-FV-150-KF": {
+    "Description": "HTA-CE 50/30P-FV-150-KF",
+    "Manufacturer": "Halfen",
+    "ProductName": "HTA-CE 50/30",
+    "ReferenceLink": "https://downloads.halfen.com/catalogues/de/media/catalogues/fixingsystems/PB_Halfen_Cast-in_Channels_B_2025-01-EN.pdf"
+  },
+  "HZA29/20-FV-150-KF": {
+    "Description": "HZA29/20-FV-150-KF",
+    "Manufacturer": "Halfen",
+    "ProductName": "HZA 29/20",
+    "ReferenceLink": "https://downloads.halfen.com/catalogues/de/media/catalogues/fixingsystems/PB_Halfen_Cast-in_Channels_B_2025-01-EN.pdf"
+  },
+  "HZA29_20-FV-150-Vf_X90Y0": {
+    "Description": "HZA29/20-FV-150-KF",
+    "Manufacturer": "Halfen",
+    "ProductName": "HZA29_20-FV-150-Vf",
+    "ReferenceLink": "https://downloads.halfen.com/catalogues/de/media/catalogues/fixingsystems/PB_Halfen_Cast-in_Channels_B_2025-01-EN.pdf"
+  },
+  "HZA29_20-FV-150-Vf_X90Y0 ": {
+    "Description": "HZA29/20-FV-150-KF",
+    "Manufacturer": "Halfen",
+    "ProductName": "HZA29_20-FV-150-Vf",
+    "ReferenceLink": "https://downloads.halfen.com/catalogues/de/media/catalogues/fixingsystems/PB_Halfen_Cast-in_Channels_B_2025-01-EN.pdf"
+  },
+  "I-Washer (1.4%) M16": {
+    "Description": "I-Washer DIN 435 17.5 (M16)",
+    "Manufacturer": "Fabory",
+    "ProductName": "I-Washer DIN 435 17.5 (M16)",
+    "ReferenceLink": "https://www.fabory.com/en-GB/p/38540160001"
+  },
+  "I-Washer (14%) M16": {
+    "Description": "I-Washer DIN 435 17.5 (M16)",
+    "Manufacturer": "Fabory",
+    "ProductName": "I-Washer DIN 435 17.5 (M16)",
+    "ReferenceLink": "https://www.fabory.com/en-GB/p/38540160001"
+  },
+  "Isokorb XT type Z-EI120-X120-H190-L100-5.2": {
+    "Description": "Isokorb XT type Z-EI120-X120-H190-L100-5.2",
+    "Manufacturer": "Schock",
+    "ProductName": "Isokorb XT type Z",
+    "ReferenceLink": "https://www.schoeck.com/en/isokorb-xt-k"
+  },
+  "Isokorb\\X\\AE XT type Z-EI120-X120-H190-L100-5.2": {
+    "Description": "Isokorb XT type Z-EI120-X120-H190-L100-5.2",
+    "Manufacturer": "Schock",
+    "ProductName": "Isokorb XT type Z",
+    "ReferenceLink": "https://www.schoeck.com/en/isokorb-xt-k"
+  },
+  "MU M12 GV DIN EN ISO 4032": {
+    "Description": "MU M12 GV DIN EN ISO 4032",
+    "Manufacturer": "Halfen",
+    "ProductName": "MU M12",
+    "ReferenceLink": "https://downloads.halfen.com/catalogues/de/media/catalogues/fixingsystems/PB_Halfen_Cast-in_Channels_B_2025-01-EN.pdf"
+  },
+  "XT Typ K-M3-V2-REI120-CV35-X120-H190-6.0 L=1000": {
+    "Description": "Isokorb XT Typ K-M3-V2-REI120-CV35-X120-H190-6.0 L=1000",
+    "Manufacturer": "Schock",
+    "ProductName": "Isokorb XT type K",
+    "ReferenceLink": "https://www.schoeck.com/en/isokorb-xt-k"
+  },
+  "XT Typ K-M3-V2-REI120-CV35-X120-H190-6.0 L=500": {
+    "Description": "Isokorb XT Typ K-M3-V2-REI120-CV35-X120-H190-6.0 L=500",
+    "Manufacturer": "Schock",
+    "ProductName": "Isokorb XT type K",
+    "ReferenceLink": "https://www.schoeck.com/en/isokorb-xt-k"
+  }
+}

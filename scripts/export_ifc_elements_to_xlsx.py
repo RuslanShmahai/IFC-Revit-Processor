@@ -6,12 +6,15 @@ import sys
 import zipfile
 from collections import defaultdict
 from dataclasses import dataclass
+from datetime import UTC, datetime
+from hashlib import sha1
 from pathlib import Path
 from xml.sax.saxutils import escape
 
+EXCEL_CONTRACT_VERSION = "ifc-manager-excel-v2"
 
 PARAM_GROUPS = [
-    ("General Attributes", ["IFC Class", "Name", "Description", "ObjectType", "Tag"]),
+    ("General Attributes", ["IFC Class", "Name", "Description", "ObjectType", "Tag", "RebarScheduleNumber"]),
     ("Product", ["Product Name", "Description", "Object Type", "Tag"]),
     (
         "Pset_Common",
@@ -26,6 +29,8 @@ PARAM_GROUPS = [
             "Status",
             "SurfaceSpreadOfFlame",
             "Combustible",
+            "RebarLength",
+            "RebarDiameter",
         ],
     ),
     (
@@ -46,6 +51,8 @@ PARAM_GROUPS = [
             "OuterSurfaceArea",
             "GrossWeight",
             "NetWeight",
+            "RebarWeight",
+            "RebarWeihtPerMeter",
         ],
     ),
     (
@@ -59,6 +66,7 @@ PARAM_GROUPS = [
 @dataclass
 class IfcReportData:
     source: Path
+    schema: str
     entity_class: dict[str, str]
     entity_args: dict[str, list[str]]
     pset_defs: dict[str, tuple[str, dict[str, str]]]
@@ -181,6 +189,14 @@ def cell_xml(row: int, col: int, value: object, style: int | None = None) -> str
     return f'<c r="{ref}" t="inlineStr"{style_attr}><is><t>{escape(text)}</t></is></c>'
 
 
+def source_fingerprint(path: Path) -> str:
+    digest = sha1()
+    with path.open("rb") as fh:
+        for chunk in iter(lambda: fh.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
 def write_xlsx(
     path: Path,
     headers: list[str],
@@ -296,6 +312,9 @@ def _build_export_report(
     summary: list[tuple[str, str]],
     editable_headers: set[str],
     param_groups: list[tuple[str, list[str]]],
+    *,
+    source_schema: str,
+    source_fingerprint_value: str,
 ) -> dict[str, object]:
     selected_groups = [group for group, _names in param_groups]
     exported_groups = [
@@ -311,6 +330,9 @@ def _build_export_report(
         "editable_headers": sorted(editable_headers),
         "selected_groups": selected_groups,
         "exported_groups": exported_groups,
+        "source_schema": source_schema,
+        "source_fingerprint": source_fingerprint_value,
+        "contract_version": EXCEL_CONTRACT_VERSION,
         "summary_entries": [{"metric": key, "value": value} for key, value in summary],
     }
 
@@ -329,6 +351,9 @@ def _write_export_report_files(output: Path, report: dict[str, object]) -> tuple
         f"- Output XLSX: {report['output_xlsx']}",
         f"- rows_exported: {report['rows_exported']}",
         f"- editable_columns: {report['editable_columns']}",
+        f"- source_schema: {report['source_schema']}",
+        f"- source_fingerprint: {report['source_fingerprint']}",
+        f"- contract_version: {report['contract_version']}",
         "",
         "## Editable Headers",
     ]
@@ -357,8 +382,12 @@ def read_ifc_report_data(source: Path) -> IfcReportData:
     line_re = re.compile(r"^#(\d+)=([A-Z0-9_]+)\((.*)\);$")
     rel_defines: list[tuple[list[str], str]] = []
     containment: list[tuple[list[str], str]] = []
+    schema = ""
 
     for raw in source.read_text(encoding="utf-8", errors="replace").splitlines():
+        schema_match = re.search(r"FILE_SCHEMA\(\('([^']+)'\)\)", raw)
+        if schema_match and not schema:
+            schema = schema_match.group(1)
         m = line_re.match(raw.strip())
         if not m:
             continue
@@ -420,6 +449,7 @@ def read_ifc_report_data(source: Path) -> IfcReportData:
 
     return IfcReportData(
         source=source,
+        schema=schema,
         entity_class=entity_class,
         entity_args=entity_args,
         pset_defs=pset_defs,
@@ -518,6 +548,10 @@ def build_rows(
         class_counts[row[3]] += 1
     summary = [
         ("Source IFC", data.source.name),
+        ("Contract Version", EXCEL_CONTRACT_VERSION),
+        ("Source Fingerprint", source_fingerprint(data.source)),
+        ("IFC Schema", data.schema or "Unknown"),
+        ("Export Timestamp", datetime.now(UTC).replace(microsecond=0).isoformat()),
         ("Rows exported", str(len(rows))),
         ("Columns", str(len(headers))),
         ("Unique actual IFC classes", str(len(class_counts))),
@@ -543,7 +577,16 @@ def export_elements_to_xlsx(
         param_groups = PARAM_GROUPS
     headers, rows, summary, editable_headers = build_rows(data, param_groups)
     write_xlsx(output, headers, rows, summary, editable_headers)
-    report = _build_export_report(source, output, rows, summary, editable_headers, param_groups)
+    report = _build_export_report(
+        source,
+        output,
+        rows,
+        summary,
+        editable_headers,
+        param_groups,
+        source_schema=data.schema or "Unknown",
+        source_fingerprint_value=source_fingerprint(source),
+    )
     report_json, report_md = _write_export_report_files(output, report)
     return len(rows), len(headers)
 

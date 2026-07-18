@@ -15,7 +15,12 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from process_ifc_ui import STEP_DEFS, load_processor_class
+from process_ifc_ui import (
+    DESTRUCTIVE_STEPS,
+    STEP_DEFS,
+    load_processor_class,
+    step_default_enabled,
+)
 from qt_workers import available_scripts
 
 
@@ -63,8 +68,12 @@ class MainWindowStepsMixin:
         cb.setFixedWidth(20)
         self.step_checkboxes[method] = cb
         top.addWidget(cb)
-        name = QLabel(label)
-        name.setStyleSheet("font-weight: 500;")
+        destructive = method in DESTRUCTIVE_STEPS
+        name = QLabel(f"⚠ {label}" if destructive else label)
+        if destructive:
+            name.setStyleSheet("font-weight: 600; color: #b45309;")
+        else:
+            name.setStyleSheet("font-weight: 500;")
         name.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
         self.step_name_labels[method] = name
         top.addWidget(name, 1)
@@ -79,8 +88,9 @@ class MainWindowStepsMixin:
         self.step_detail_labels[method] = desc
         layout.addWidget(desc)
 
-        self.selected_steps_state[method] = True
-        cb.setChecked(True)
+        default_enabled = step_default_enabled(method)
+        self.selected_steps_state[method] = default_enabled
+        cb.setChecked(default_enabled)
 
         def toggle_detail() -> None:
             visible = not desc.isVisible()
@@ -100,8 +110,14 @@ class MainWindowStepsMixin:
 
     def set_all_steps(self, enabled: bool) -> None:
         for method, cb in self.step_checkboxes.items():
-            if cb.isEnabled():
-                cb.setChecked(enabled)
+            if not cb.isEnabled():
+                continue
+            # Bulk "select all" never turns a destructive step ON - deleting
+            # IFC data requires an explicit individual opt-in. Bulk "clear all"
+            # still unchecks it.
+            if enabled and method in DESTRUCTIVE_STEPS:
+                continue
+            cb.setChecked(enabled)
 
     def refresh_step_availability(self) -> None:
         # rebuild the step list to keep logic simple and deterministic

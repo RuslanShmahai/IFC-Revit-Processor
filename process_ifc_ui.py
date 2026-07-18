@@ -7,6 +7,7 @@ Used by process_ifc_qt.py, qt_workers.py and workspace_server.py.
 from __future__ import annotations
 
 import importlib.util
+import os
 import sys
 from pathlib import Path
 
@@ -17,9 +18,21 @@ def _resolve_root() -> Path:
     return Path(__file__).resolve().parent
 
 
+def _resolve_cache_root() -> Path:
+    """Runtime caches for a frozen build live under %LOCALAPPDATA%, never next
+    to the EXE: writing into the distribution folder pollutes it with derived
+    client data, which then ships onward if the folder is copied/zipped (this
+    actually happened - see docs/DECISIONS.md #20)."""
+    if getattr(sys, "frozen", False):
+        base = os.environ.get("LOCALAPPDATA") or str(Path.home() / "AppData" / "Local")
+        return Path(base) / "REVIT-IFC Processor" / "cache"
+    return _resolve_root() / ".cache"
+
+
 APP_NAME = "REVIT-IFC Processor"
 
 ROOT = _resolve_root()
+CACHE_ROOT = _resolve_cache_root()
 SOURCE_DIR = ROOT / "source"
 OUTPUT_DIR = ROOT / "output"
 XLSX_EXPORTER = ROOT / "scripts" / "export_ifc_elements_to_xlsx.py"
@@ -102,11 +115,26 @@ STEP_DEFS = [
         "Удаляет свойства с пустыми значениями, чтобы Trimble не показывал пустые строки в панели параметров.",
     ),
     (
-        "[11.5] Hide Trimble extra system groups",
+        "[11.5] Destructive Trimble cleanup: remove type/layer/material relations",
         "hide_trimble_extra_groups",
-        "Скрывает технические группы Trimble/Revit вроде ReferenceObject, CalculatedGeometryValues, Product, PresentationLayers и типовые связи.",
+        "БЕЗВОЗВРАТНО УДАЛЯЕТ из выходного IFC все связи IFCRELDEFINESBYTYPE (типы), "
+        "IFCRELASSOCIATESMATERIAL (материалы) и IFCPRESENTATIONLAYERASSIGNMENT (слои), "
+        "чтобы Trimble не показывал лишние системные группы параметров. Элементы и геометрия "
+        "сохраняются, но связи с типами, материалами и слоями теряются навсегда. "
+        "Шаг выключен по умолчанию — включайте только осознанно; количество удалённых связей "
+        "каждого вида фиксируется в отчёте обработки.",
     ),
 ]
+
+# Steps that permanently delete IFC data. They are opt-in: unchecked by
+# default, excluded from bulk "select all", and highlighted in the report.
+DESTRUCTIVE_STEPS = frozenset({"hide_trimble_extra_groups"})
+
+
+def step_default_enabled(method: str) -> bool:
+    """Default checkbox state for a pipeline step: destructive steps require
+    an explicit individual opt-in per run."""
+    return method not in DESTRUCTIVE_STEPS
 
 
 def load_processor_class(script_path: Path):

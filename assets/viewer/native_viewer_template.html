@@ -1,0 +1,1493 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <style>
+    html, body { margin: 0; height: 100%; background: #e8edf1; overflow: hidden; font-family: 'Segoe UI', sans-serif; }
+    #stage { position: relative; width: 100%; height: 100%; }
+    #overlay {
+      position: absolute; inset: 12px auto auto 12px; z-index: 2;
+      background: rgba(255,255,255,0.88); border: 1px solid #e2e8f0; border-radius: 10px;
+      padding: 10px 12px; color: #0f172a; box-shadow: 0 10px 30px rgba(15,23,42,0.08);
+    }
+    #status { font-size: 12px; color: #64748b; margin-top: 4px; }
+    canvas { display: block; }
+  </style>
+  <script src="qrc:///qtwebchannel/qwebchannel.js"></script>
+</head>
+<body>
+  <div id="stage">
+    <div id="overlay">
+      <div style="font-weight:700;">3D preview</div>
+      <div id="status">Waiting for geometry...</div>
+    </div>
+  </div>
+  <script>
+    window.__viewerBootError = "";
+    window.addEventListener("error", (event) => {
+      window.__viewerBootError = event.message || "Renderer script failed";
+    }, true);
+    window.addEventListener("unhandledrejection", (event) => {
+      window.__viewerBootError = String(event.reason?.message || event.reason || "Renderer promise failed");
+    });
+  </script>
+  <script type="module">
+    import * as THREE from '__THREE_MODULE_URL__';
+    import { OrbitControls } from '__ORBIT_CONTROLS_URL__';
+
+    const stage = document.getElementById('stage');
+    const status = document.getElementById('status');
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0xe8edf1);
+    const camera = new THREE.PerspectiveCamera(45, stage.clientWidth / stage.clientHeight, 0.1, 1000000);
+    camera.position.set(1800, 1200, 1800);
+    // logarithmicDepthBuffer fixes z-fighting between thin/dense geometry (rebar)
+    // and solid elements at distance - see docs/DECISIONS.md #10. Adaptive near/far
+    // (configureCameraClipping below) is a secondary safety net against clipping,
+    // not the primary z-fighting fix - do not remove logarithmicDepthBuffer.
+    const renderer = new THREE.WebGLRenderer({ antialias: true, logarithmicDepthBuffer: true });
+    renderer.setSize(stage.clientWidth, stage.clientHeight);
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.05;
+    stage.appendChild(renderer.domElement);
+
+    // Declared here (not down near animate()/requestRender's original home)
+    // because applyRenderProfile() below calls requestRender() at MODULE INIT
+    // time (the unconditional applyRenderProfile() call right after this
+    // block) - `let` bindings are NOT hoisted with their value the way
+    // function declarations are, so referencing needsRender before this line
+    // had executed threw "Cannot access 'needsRender' before initialization"
+    // and aborted the entire module script before window.__enqueueGeometryChunk
+    // and everything else got defined - the renderer page then silently never
+    // became ready and geometry never loaded (see docs/DECISIONS.md #25 fix
+    // note). requestRender() itself is a function DECLARATION further below
+    // and is safe to reference here (those hoist in full, body included).
+    let needsRender = true;
+
+    // Quality/Performance render profile: "quality" (default, matches prior
+    // behavior exactly - no regression for anyone not opting in) uses the
+    // display's native devicePixelRatio; "performance" caps it at 1 device
+    // pixel, cutting fragment-shader fill-rate cost roughly in proportion to
+    // devicePixelRatio^2 on HiDPI displays - useful headroom on weaker GPUs
+    // with a large model on screen. Exposed to Python via __setRenderProfile
+    // so the choice is a user toggle, not an automatic heuristic (auto-
+    // detecting "weak GPU" reliably from inside a sandboxed renderer process
+    // is unreliable; a manual toggle is honest about the trade-off instead).
+    let renderProfile = 'quality';
+    function applyRenderProfile() {
+      const ratio = renderProfile === 'performance' ? 1 : (window.devicePixelRatio || 1);
+      renderer.setPixelRatio(ratio);
+      renderer.setSize(stage.clientWidth, stage.clientHeight);
+      requestRender();
+    }
+    function setRenderProfile(name) {
+      renderProfile = name === 'performance' ? 'performance' : 'quality';
+      applyRenderProfile();
+    }
+    applyRenderProfile();
+
+    // Diagnostic instrumentation (investigating a "whole model blanks out for
+    // a fraction of a second, after several minutes of use" report - see
+    // docs/DECISIONS.md #18). These log unambiguously via console.error (and
+    // therefore to the Python-side terminal/stderr, since ViewerWebPage
+    // captures all console messages) whenever the GPU context is actually
+    // lost/restored or a frame is skipped due to invalid camera state -
+    // confirms or rules out the two leading theories without needing browser
+    // devtools.
+    let contextLossCount = 0;
+    renderer.domElement.addEventListener('webglcontextlost', (event) => {
+      contextLossCount += 1;
+      console.error(`WebGL context LOST (count=${contextLossCount}) at ${new Date().toISOString()}`);
+    });
+    renderer.domElement.addEventListener('webglcontextrestored', () => {
+      console.error(`WebGL context RESTORED at ${new Date().toISOString()} - geometry was NOT re-uploaded, scene will stay blank until reloaded`);
+    });
+
+    const controls = new OrbitControls(camera, renderer.domElement);
+    controls.enableDamping = true;
+    controls.target.set(0, 0, 0);
+
+    // Click-to-select bridge (Step 2, docs/DECISIONS.md #18) - same
+    // QWebChannel/qtBridge pattern as the legacy (That Open) viewer.
+    let qtBridge = null;
+    if (typeof QWebChannel !== 'undefined' && typeof qt !== 'undefined' && qt.webChannelTransport) {
+      new QWebChannel(qt.webChannelTransport, (channel) => {
+        qtBridge = channel.objects.viewerBridge || null;
+      });
+    }
+    function reportElementClick(payload) {
+      if (qtBridge && typeof qtBridge.reportElementClick === 'function') {
+        qtBridge.reportElementClick(JSON.stringify(payload ?? {}));
+      }
+    }
+
+    scene.add(new THREE.AxesHelper(500));
+    const grid = new THREE.GridHelper(10000, 100, 0x9ba8b2, 0xc9d1d7);
+    grid.material.transparent = true;
+    grid.material.opacity = 0.42;
+    scene.add(grid);
+    // Trimble Connect-like CAD lighting: a soft sky/ground hemisphere plus a
+    // key + fill directional pair, with LOW ambient - the previous setup
+    // (hemisphere 1.8 + ambient 0.65 + one directional 2.2) flooded every face
+    // with near-equal light, so adjacent faces of a box rendered almost the
+    // same shade and the model looked flat/oversaturated. Face orientation
+    // must visibly change brightness for geometry to read.
+    scene.add(new THREE.HemisphereLight(0xffffff, 0xc7ccd1, 0.9));
+    scene.add(new THREE.AmbientLight(0xffffff, 0.25));
+    const keyLight = new THREE.DirectionalLight(0xffffff, 1.5);
+    keyLight.position.set(1000, 1600, 700);
+    scene.add(keyLight);
+    const fillLight = new THREE.DirectionalLight(0xffffff, 0.55);
+    fillLight.position.set(-900, 600, -1100);
+    scene.add(fillLight);
+    const group = new THREE.Group();
+    // IFC geometry is Z-up; three.js scenes (camera, grid, orbit controls) are
+    // Y-up by convention. Rotate only the loaded-geometry group, not the
+    // scene/grid/axes, to convert Z-up -> Y-up without touching the reference
+    // helpers which are already authored for Y-up.
+    group.rotation.x = -Math.PI / 2;
+    scene.add(group);
+    let bounds = new THREE.Box3();
+    let hasBounds = false;
+
+    // Per-IFC-type merged geometry state (Step 1 of the native-viewer plan, see
+    // docs/DECISIONS.md #14): one THREE.Mesh per IFC type, rebuilt from a growing
+    // Float32Array/Uint32Array buffer as binary geometry chunks arrive, instead of
+    // one mesh per element - keeps draw call count in the dozens instead of
+    // thousands on a real full-size model. entityRanges is scaffolding for Step 2
+    // (selection): maps triangle-index ranges within each type's merged index
+    // buffer back to the source entity_id, for future raycast-hit resolution.
+    const typeMeshes = new Map();
+    const typeBuffers = new Map();
+    const typeMaterials = new Map();
+    // One entity can span several buckets after the per-material split (e.g.
+    // window frame + glazing) - map id -> array of bucket keys, not a single
+    // type name.
+    const entityBucketsById = new Map();
+    let lastSelectionKey = "";
+    const selectionTraceEnabled = Boolean(window.__selectionTraceEnabled);
+    let selectionOverlayGroup = null;
+    const selectionOverlayMaterial = new THREE.MeshBasicMaterial({
+      color: 0x00d5ff,
+      transparent: true,
+      opacity: 0.85,
+      depthTest: true,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
+    });
+
+    // Per-entity render state (Step 2, docs/DECISIONS.md #18): kept only in the
+    // JS scene, not mirrored in Python - Python only ever sends "what changed".
+    // Visibility still rebuilds per-type material groups, but selection itself
+    // uses a lightweight overlay so a click does not need to walk every range in
+    // the affected type.
+    const hiddenIds = new Set();
+    let isolateIds = null; // null = no isolate active; otherwise the full visible set
+    const selectedIds = new Set();
+    const transparentIds = new Set();
+
+    function isEffectivelyHidden(entityId) {
+      if (hiddenIds.has(entityId)) return true;
+      if (isolateIds !== null && !isolateIds.has(entityId)) return true;
+      return false;
+    }
+
+    // Priority when multiple states apply to the same entity: hidden always
+    // wins (nothing else matters if it isn't drawn), then selected (the most
+    // important user-facing feedback), then transparent, else normal.
+    function materialIndexForEntity(entityId) {
+      if (isEffectivelyHidden(entityId)) return 3;
+      if (transparentIds.has(entityId)) return 2;
+      return 0;
+    }
+
+    // OrbitControls with enableDamping can, in rare cases (a known three.js
+    // edge case near polar angles / zero-length vectors during spherical
+    // coordinate conversion), momentarily produce a NaN camera position or
+    // target. An invalid position/target yields an invalid view/projection
+    // matrix, which WebGL renders as nothing at all for that frame - visually
+    // indistinguishable from the whole model instantaneously vanishing and
+    // reappearing once the next valid frame arrives. Track the last known-good
+    // camera state and recover to it immediately if this is ever detected,
+    // instead of leaving the camera (and the next several frames, until
+    // damping happens to self-correct) in a broken state.
+    const lastGoodCameraPosition = camera.position.clone();
+    const lastGoodCameraTarget = controls.target.clone();
+
+    function isFiniteVector3(v) {
+      return Number.isFinite(v.x) && Number.isFinite(v.y) && Number.isFinite(v.z);
+    }
+
+    function configureCameraClipping() {
+      if (!isFiniteVector3(camera.position) || !isFiniteVector3(controls.target)) {
+        console.error('Camera state became non-finite, recovering to last known-good position');
+        camera.position.copy(lastGoodCameraPosition);
+        controls.target.copy(lastGoodCameraTarget);
+        controls.update();
+      } else {
+        lastGoodCameraPosition.copy(camera.position);
+        lastGoodCameraTarget.copy(controls.target);
+      }
+      const distance = camera.position.distanceTo(controls.target);
+      if (!Number.isFinite(distance) || distance <= 0) {
+        camera.near = 0.1;
+        camera.far = 1000000;
+      } else {
+        camera.near = Math.min(Math.max(distance * 0.0005, 0.01), 5);
+        camera.far = Math.max(distance * 50, 1000);
+      }
+      camera.updateProjectionMatrix();
+    }
+    controls.addEventListener('change', configureCameraClipping);
+    controls.addEventListener('change', requestRender);
+
+    function clearPreview() {
+      clearSelectionOverlay();
+      while (group.children.length) {
+        const child = group.children.pop();
+        if (child && child.geometry) child.geometry.dispose();
+        // A type mesh's material can be either a single material (fast path,
+        // nothing selected/hidden for that type) or an array (Step 2's
+        // multi-material draw-groups, once a selection/visibility action was
+        // applied) - Array has no .dispose(), so calling it unconditionally
+        // threw here and aborted this whole cleanup loop partway through,
+        // leaving stale meshes/buffers behind on any reload after a
+        // selection had been made.
+        if (child && child.material) {
+          const materials = Array.isArray(child.material) ? child.material : [child.material];
+          for (const m of materials) {
+            if (m) m.dispose();
+          }
+        }
+      }
+      typeMeshes.clear();
+      typeBuffers.clear();
+      typeMaterials.clear();
+      entityBucketsById.clear();
+      lastSelectionKey = "";
+      hiddenIds.clear();
+      isolateIds = null;
+      selectedIds.clear();
+      transparentIds.clear();
+      bounds = new THREE.Box3();
+      hasBounds = false;
+      status.textContent = 'Waiting for geometry...';
+    }
+
+    function disposeObject3D(object3d) {
+      if (!object3d) {
+        return;
+      }
+      object3d.traverse((child) => {
+        if (child.geometry) {
+          child.geometry.dispose();
+        }
+        if (child.material) {
+          const materials = Array.isArray(child.material) ? child.material : [child.material];
+          for (const material of materials) {
+            if (material && typeof material.dispose === "function") {
+              material.dispose();
+            }
+          }
+        }
+      });
+    }
+
+    function clearSelectionOverlay() {
+      if (!selectionOverlayGroup) {
+        return;
+      }
+      selectionOverlayGroup.parent?.remove(selectionOverlayGroup);
+      disposeObject3D(selectionOverlayGroup);
+      selectionOverlayGroup = null;
+    }
+
+    function ensureSelectionOverlayGroup() {
+      if (selectionOverlayGroup) {
+        return selectionOverlayGroup;
+      }
+      selectionOverlayGroup = new THREE.Group();
+      selectionOverlayGroup.name = "codex-selection-overlay";
+      selectionOverlayGroup.renderOrder = 999;
+      group.add(selectionOverlayGroup);
+      return selectionOverlayGroup;
+    }
+
+    // Fallback palette for buckets that carry no material color (older cached
+    // streams, styles without a diffuse color) - muted, CAD-neutral tones.
+    function typeColor(typeName) {
+      const map = {
+        'IFCBEAM': 0x9aa3ad,
+        'IFCCOLUMN': 0x9aa3ad,
+        'IFCWALL': 0xd8d3c8,
+        'IFCSLAB': 0xb9b9b4,
+        'IFCDOOR': 0xb08968,
+        'IFCWINDOW': 0x9fc4d8,
+        'IFCSTAIR': 0xb9b9b4,
+        'IFCRAILING': 0x8b939c,
+        'IFCELEMENTASSEMBLY': 0xa8b0a6,
+      };
+      return map[String(typeName || '').toUpperCase()] || 0xaab2ba;
+    }
+
+    // Geometry buckets arrive keyed "TYPE|#rrggbb|a.aa" (real IFC
+    // surface-style color + alpha, native_geometry_stream.py v2) or as a bare
+    // IFC type name when the element had no usable style - parse once and
+    // cache; every consumer (materials, glass handling) goes through this.
+    const bucketInfoCache = new Map();
+    function bucketInfo(bucketName) {
+      let info = bucketInfoCache.get(bucketName);
+      if (info) return info;
+      const key = String(bucketName || '');
+      const parts = key.split('|');
+      const ifcType = (parts[0] || '').toUpperCase();
+      let color = null;
+      let alpha = 1;
+      if (parts.length >= 3 && /^#[0-9a-f]{6}$/i.test(parts[1])) {
+        color = parseInt(parts[1].slice(1), 16);
+        const parsedAlpha = Number.parseFloat(parts[2]);
+        if (Number.isFinite(parsedAlpha)) alpha = Math.min(Math.max(parsedAlpha, 0), 1);
+      }
+      if (color === null && ifcType === 'IFCWINDOW') {
+        // Legacy fallback: style-less windows still read as glass.
+        color = typeColor(ifcType);
+        alpha = 0.35;
+      }
+      info = { ifcType, color: color === null ? typeColor(ifcType) : color, alpha };
+      bucketInfoCache.set(bucketName, info);
+      return info;
+    }
+
+    function bucketMaterialOptions(bucketName) {
+      const info = bucketInfo(bucketName);
+      if (info.alpha < 0.995) {
+        // Real glass: no depth-write so elements behind translucent surfaces
+        // stay visible (three.js renders transparent objects after opaque).
+        return { transparent: true, opacity: info.alpha, side: THREE.DoubleSide, depthWrite: false };
+      }
+      return {};
+    }
+
+    // Small fixed material-variant palette per IFC type, indexed by
+    // materialIndexForEntity()'s return value (0=normal, 1=selected,
+    // 2=transparent, 3=hidden) - built once per type and reused across
+    // rebuilds/state changes, so applyRenderState() never allocates materials.
+    function ensureTypeMaterials(typeName) {
+      let variants = typeMaterials.get(typeName);
+      if (variants) return variants;
+      // flatShading computes per-face normals in the fragment shader
+      // (derivatives), so no vertex-normal attribute is needed at all - this
+      // is what removed the multi-second final computeVertexNormals() pass AND
+      // the unlit "loading" material phase, and it matches the crisp faceted
+      // CAD look of Trimble Connect (smooth welded-vertex normals were what
+      // made box edges blur into one flat blob).
+      const base = {
+        color: bucketInfo(typeName).color,
+        metalness: 0.0,
+        roughness: 0.85,
+        flatShading: true,
+        ...bucketMaterialOptions(typeName),
+      };
+      const normal = new THREE.MeshStandardMaterial(base);
+      // Flat, solid highlight color - matches the legacy (That Open) viewer's
+      // makeSelectionMaterial() exactly (#00d5ff, opaque, no emissive tint on
+      // top of the type color). Deliberately does NOT keep the base type
+      // color/metalness/roughness (unlike transparent/hidden below, which do
+      // spread ...base) - selection must look like one consistent color
+      // regardless of the underlying element's type, not a tinted version of
+      // whatever color that type normally renders as.
+      const selected = new THREE.MeshStandardMaterial({
+        color: 0x00d5ff,
+        metalness: 0,
+        roughness: 0.6,
+        flatShading: true,
+      });
+      const transparent = new THREE.MeshStandardMaterial({
+        ...base,
+        transparent: true,
+        opacity: 0.4,
+        depthWrite: false,
+      });
+      const hidden = new THREE.MeshStandardMaterial({ ...base, visible: false });
+      variants = { normal, selected, transparent, hidden };
+      typeMaterials.set(typeName, variants);
+      return variants;
+    }
+
+    // Rebuilds geometry.groups for one type mesh from its (sorted, contiguous)
+    // entityRanges + the current hidden/isolate/selected/transparent state -
+    // cheap: iterates an already-in-memory array, no vertex/index buffer copy
+    // or GPU re-upload. Coalesces adjacent same-state ranges into one group so
+    // typical sparse selections stay far below one group per entity.
+    //
+    // Fast path: when nothing in this type has any non-normal state, use a
+    // single plain material and no groups at all - identical to Step 1's
+    // original single-material-per-type approach. Keeping every type mesh
+    // permanently in multi-material/grouped mode (even with nothing selected)
+    // is unnecessary GPU/driver overhead during ordinary camera navigation;
+    // only switch to the heavier multi-material path once a selection/
+    // visibility action is actually in effect for that type.
+    function applyEntityGroups(typeName, mesh, buf) {
+      const variants = ensureTypeMaterials(typeName);
+      const hasSpecialState = buf.entityRanges.some(
+        (rng) => materialIndexForEntity(rng.entityId) !== 0
+      );
+      if (!hasSpecialState) {
+        mesh.material = variants.normal;
+        mesh.geometry.clearGroups();
+        return;
+      }
+      mesh.material = [variants.normal, variants.selected, variants.transparent, variants.hidden];
+      const geometry = mesh.geometry;
+      geometry.clearGroups();
+      let groupStart = null;
+      let groupEnd = null;
+      let groupMatIdx = null;
+      for (const rng of buf.entityRanges) {
+        const idx = materialIndexForEntity(rng.entityId);
+        if (groupMatIdx === idx && rng.indexStart === groupEnd) {
+          groupEnd = rng.indexStart + rng.indexCount;
+        } else {
+          if (groupMatIdx !== null) {
+            geometry.addGroup(groupStart, groupEnd - groupStart, groupMatIdx);
+          }
+          groupStart = rng.indexStart;
+          groupEnd = rng.indexStart + rng.indexCount;
+          groupMatIdx = idx;
+        }
+      }
+      if (groupMatIdx !== null) {
+        geometry.addGroup(groupStart, groupEnd - groupStart, groupMatIdx);
+      }
+    }
+
+    function applyRenderState() {
+      for (const [typeName, mesh] of typeMeshes) {
+        const buf = typeBuffers.get(typeName);
+        if (!buf) continue;
+        applyEntityGroups(typeName, mesh, buf);
+      }
+      render();
+    }
+
+    function applyRenderStateForTypes(typeNames) {
+      let touched = false;
+      for (const typeName of typeNames || []) {
+        const mesh = typeMeshes.get(typeName);
+        const buf = typeBuffers.get(typeName);
+        if (!mesh || !buf) continue;
+        applyEntityGroups(typeName, mesh, buf);
+        touched = true;
+      }
+      if (touched) {
+        render();
+      }
+    }
+
+    function normalizeSelectionIds(ids) {
+      const normalized = [];
+      const seen = new Set();
+      for (const value of ids || []) {
+        if (!Number.isInteger(value) || seen.has(value)) continue;
+        seen.add(value);
+        normalized.push(value);
+      }
+      return normalized;
+    }
+
+    function rebuildSelectionOverlay(ids) {
+      const traceStartedAt = selectionTraceEnabled ? performance.now() : 0;
+      clearSelectionOverlay();
+      const normalizedIds = normalizeSelectionIds(ids);
+      if (!normalizedIds.length) {
+        if (selectionTraceEnabled) {
+          console.log(`[trace] selection overlay cleared in ${(performance.now() - traceStartedAt).toFixed(1)} ms`);
+        }
+        render();
+        return;
+      }
+      const selectionGroup = ensureSelectionOverlayGroup();
+      const indicesByType = new Map();
+      for (const entityId of normalizedIds) {
+        if (isEffectivelyHidden(entityId)) {
+          continue;
+        }
+        for (const typeName of entityBucketsById.get(entityId) || []) {
+          const buf = typeBuffers.get(typeName);
+          if (!buf) {
+            continue;
+          }
+          const ranges = buf.rangesByEntityId.get(entityId);
+          if (!ranges || !ranges.length) {
+            continue;
+          }
+          let indices = indicesByType.get(typeName);
+          if (!indices) {
+            indices = [];
+            indicesByType.set(typeName, indices);
+          }
+          for (const range of ranges) {
+            const end = range.indexStart + range.indexCount;
+            for (let i = range.indexStart; i < end; i += 1) {
+              indices.push(buf.indices[i]);
+            }
+          }
+        }
+      }
+      for (const [typeName, indices] of indicesByType) {
+        if (!indices.length) {
+          continue;
+        }
+        const buf = typeBuffers.get(typeName);
+        if (!buf || !buf.verts.length) {
+          continue;
+        }
+        const geometry = new THREE.BufferGeometry();
+        geometry.setAttribute('position', new THREE.BufferAttribute(buf.verts, 3));
+        geometry.setIndex(indices);
+        geometry.computeBoundingBox();
+        const mesh = new THREE.Mesh(geometry, selectionOverlayMaterial.clone());
+        mesh.name = `codex-selection-overlay-${typeName}`;
+        selectionGroup.add(mesh);
+      }
+      if (selectionTraceEnabled) {
+        console.log(
+          `[trace] selection overlay rebuilt ids=${normalizedIds.length} types=${indicesByType.size} in ${(performance.now() - traceStartedAt).toFixed(1)} ms`
+        );
+      }
+      render();
+    }
+
+    function collectAffectedSelectionTypes(previousIds, nextIds) {
+      const affected = new Set();
+      const previousSet = new Set(previousIds || []);
+      const nextSet = new Set(nextIds || []);
+      for (const id of previousSet) {
+        if (!nextSet.has(id)) {
+          for (const typeName of entityBucketsById.get(id) || []) affected.add(typeName);
+        }
+      }
+      for (const id of nextSet) {
+        if (!previousSet.has(id)) {
+          for (const typeName of entityBucketsById.get(id) || []) affected.add(typeName);
+        }
+      }
+      return affected;
+    }
+
+    function setSelection(ids) {
+      const traceStartedAt = selectionTraceEnabled ? performance.now() : 0;
+      const benchStartedAt = performance.now();
+      const nextIds = normalizeSelectionIds(ids);
+      const selectionKey = nextIds.join(',');
+      if (selectionKey === lastSelectionKey) {
+        return;
+      }
+      lastSelectionKey = selectionKey;
+      selectedIds.clear();
+      for (const id of nextIds) {
+        selectedIds.add(id);
+      }
+      if (selectionTraceEnabled) {
+        console.log(`[trace] setSelection start ids=${nextIds.length} key=${selectionKey}`);
+      }
+      rebuildSelectionOverlay(nextIds);
+      if (selectionTraceEnabled) {
+        console.log(`[trace] setSelection done in ${(performance.now() - traceStartedAt).toFixed(1)} ms`);
+      }
+      benchLog('set_selection', { ids: nextIds.length, ms: performance.now() - benchStartedAt });
+    }
+
+    function setVisibility(action, ids) {
+      const idList = ids || [];
+      if (action === 'hide') {
+        for (const id of idList) hiddenIds.add(id);
+      } else if (action === 'isolate') {
+        isolateIds = new Set(idList);
+      } else if (action === 'showAll') {
+        hiddenIds.clear();
+        isolateIds = null;
+      } else if (action === 'transparent') {
+        // Toggle, matching the legacy (That Open) viewer's semantics: if every
+        // id is already transparent, clear all of them; otherwise set all.
+        const allTransparent = idList.length > 0 && idList.every((id) => transparentIds.has(id));
+        for (const id of idList) {
+          if (allTransparent) {
+            transparentIds.delete(id);
+          } else {
+            transparentIds.add(id);
+          }
+        }
+      }
+      applyRenderState();
+      if (selectedIds.size > 0) {
+        rebuildSelectionOverlay(Array.from(selectedIds));
+      }
+    }
+
+    // Click-to-select raycasting (Step 2, docs/DECISIONS.md #18). entityRanges
+    // per type are index-array offset/length pairs, monotonically increasing
+    // as chunks arrive in order (Step 1) - binary-searchable.
+    function findEntityForFaceIndex(entityRanges, faceIndex) {
+      const target = faceIndex * 3;
+      let lo = 0;
+      let hi = entityRanges.length - 1;
+      while (lo <= hi) {
+        const mid = (lo + hi) >> 1;
+        const rng = entityRanges[mid];
+        if (target < rng.indexStart) {
+          hi = mid - 1;
+        } else if (target >= rng.indexStart + rng.indexCount) {
+          lo = mid + 1;
+        } else {
+          return rng.entityId;
+        }
+      }
+      return null;
+    }
+
+    const raycaster = new THREE.Raycaster();
+    const pointer = new THREE.Vector2();
+
+    // Full-scan picking via THREE.Raycaster - kept ONLY as the benchmark
+    // comparison baseline: Mesh.raycast walks every triangle of every merged
+    // type mesh (tens of millions on real models), which took 1-2 s per click.
+    function resolveClickEntityFullScan() {
+      const candidates = [...typeMeshes.values()];
+      const intersections = raycaster.intersectObjects(candidates, false);
+      for (const hit of intersections) {
+        const typeName = hit.object.name;
+        const buf = typeBuffers.get(typeName);
+        if (!buf || hit.faceIndex === undefined || hit.faceIndex === null) continue;
+        const entityId = findEntityForFaceIndex(buf.entityRanges, hit.faceIndex);
+        if (entityId === null) continue;
+        if (isEffectivelyHidden(entityId)) continue;
+        return entityId;
+      }
+      return null;
+    }
+
+    // Accelerated picking: ray-vs-AABB over per-entity bounds (built during
+    // chunk merge), then exact ray-vs-triangle only inside the index ranges of
+    // the nearest candidate boxes. Entity-level hidden state is honoured the
+    // same way the full scan did. All type meshes share the parent group's
+    // pure-rotation transform (no scale), so local-space distances are
+    // directly comparable across meshes.
+    const _pickInv = new THREE.Matrix4();
+    const _pickRay = new THREE.Ray();
+    const _pickA = new THREE.Vector3();
+    const _pickB = new THREE.Vector3();
+    const _pickC = new THREE.Vector3();
+    const _pickHit = new THREE.Vector3();
+
+    function _intersectRangeTriangles(localRay, buf, entityId) {
+      const ranges = buf.rangesByEntityId.get(entityId);
+      if (!ranges) return null;
+      let bestT = null;
+      for (const rng of ranges) {
+        const end = rng.indexStart + rng.indexCount;
+        for (let i = rng.indexStart; i < end; i += 3) {
+          const a = buf.indices[i] * 3;
+          const b = buf.indices[i + 1] * 3;
+          const c = buf.indices[i + 2] * 3;
+          _pickA.set(buf.verts[a], buf.verts[a + 1], buf.verts[a + 2]);
+          _pickB.set(buf.verts[b], buf.verts[b + 1], buf.verts[b + 2]);
+          _pickC.set(buf.verts[c], buf.verts[c + 1], buf.verts[c + 2]);
+          if (localRay.intersectTriangle(_pickA, _pickB, _pickC, false, _pickHit)) {
+            const t = localRay.origin.distanceTo(_pickHit);
+            if (bestT === null || t < bestT) bestT = t;
+          }
+        }
+      }
+      return bestT;
+    }
+
+    function resolveClickEntityAccelerated() {
+      const candidates = [];
+      for (const [typeName, mesh] of typeMeshes) {
+        const buf = typeBuffers.get(typeName);
+        if (!buf || !buf.entityBounds.length) continue;
+        _pickInv.copy(mesh.matrixWorld).invert();
+        _pickRay.copy(raycaster.ray).applyMatrix4(_pickInv);
+        const ox = _pickRay.origin.x, oy = _pickRay.origin.y, oz = _pickRay.origin.z;
+        const idx = 1 / _pickRay.direction.x, idy = 1 / _pickRay.direction.y, idz = 1 / _pickRay.direction.z;
+        for (let i = 0; i < buf.entityRanges.length; i++) {
+          const bb = buf.entityBounds[i];
+          let tmin = (bb[0] - ox) * idx, tmax = (bb[3] - ox) * idx, s;
+          if (tmin > tmax) { s = tmin; tmin = tmax; tmax = s; }
+          let t1 = (bb[1] - oy) * idy, t2 = (bb[4] - oy) * idy;
+          if (t1 > t2) { s = t1; t1 = t2; t2 = s; }
+          if (t1 > tmin) tmin = t1;
+          if (t2 < tmax) tmax = t2;
+          if (tmin > tmax) continue;
+          t1 = (bb[2] - oz) * idz; t2 = (bb[5] - oz) * idz;
+          if (t1 > t2) { s = t1; t1 = t2; t2 = s; }
+          if (t1 > tmin) tmin = t1;
+          if (t2 < tmax) tmax = t2;
+          if (tmin > tmax || tmax < 0) continue;
+          const entityId = buf.entityRanges[i].entityId;
+          if (isEffectivelyHidden(entityId)) continue;
+          candidates.push({ buf, entityId, tNear: Math.max(tmin, 0), localRayOrigin: _pickRay.origin.clone(), localRayDirection: _pickRay.direction.clone() });
+        }
+      }
+      candidates.sort((a, b) => a.tNear - b.tNear);
+      let best = null;
+      const localRay = new THREE.Ray();
+      for (const cand of candidates) {
+        if (best !== null && cand.tNear > best.t) break;
+        localRay.origin.copy(cand.localRayOrigin);
+        localRay.direction.copy(cand.localRayDirection);
+        const t = _intersectRangeTriangles(localRay, cand.buf, cand.entityId);
+        if (t !== null && (best === null || t < best.t)) {
+          best = { entityId: cand.entityId, t };
+        }
+      }
+      return best ? best.entityId : null;
+    }
+
+    function resolveClickEntity(event) {
+      const rect = renderer.domElement.getBoundingClientRect();
+      pointer.x = ((event.clientX - rect.left) / rect.width) * 2 - 1;
+      pointer.y = -((event.clientY - rect.top) / rect.height) * 2 + 1;
+      raycaster.setFromCamera(pointer, camera);
+      const startedAt = bench.enabled ? performance.now() : 0;
+      const entityId = resolveClickEntityAccelerated();
+      if (bench.enabled) {
+        benchLog('click_pick', { ms: performance.now() - startedAt, entityId });
+      }
+      return entityId;
+    }
+
+    // A plain 'click' listener also fires at the end of every OrbitControls
+    // drag (orbit/pan) - the browser emits a synthetic click on pointerup as
+    // long as it's the same element, regardless of how far the pointer moved
+    // in between. Without disambiguation, every camera drag was triggering a
+    // raycast + spurious select/deselect + an IPC round-trip to the host,
+    // which is what made interaction feel unstable/glitchy. Use the standard
+    // pointerdown/pointerup-with-movement-threshold pattern instead.
+    let pointerDownPos = null;
+    renderer.domElement.addEventListener('pointerdown', (event) => {
+      pointerDownPos = { x: event.clientX, y: event.clientY };
+    });
+    renderer.domElement.addEventListener('pointerup', (event) => {
+      const start = pointerDownPos;
+      pointerDownPos = null;
+      if (!start) return;
+      const dx = event.clientX - start.x;
+      const dy = event.clientY - start.y;
+      if (Math.hypot(dx, dy) > 5) return; // treat as a drag (orbit/pan), not a click
+      try {
+        const entityId = resolveClickEntity(event);
+        if (entityId !== null) {
+          reportElementClick({ localId: entityId, cleared: false });
+        } else {
+          reportElementClick({ localId: null, cleared: true });
+        }
+      } catch (error) {
+        console.error('Click-to-select failed', error);
+      }
+    });
+
+    function addMesh(meshData) {
+      if (!meshData || !meshData.verts || !meshData.faces) return;
+      const vertices = new Float32Array(meshData.verts);
+      const indices = new Uint32Array(meshData.faces);
+      if (!vertices.length || !indices.length) return;
+      const geometry = new THREE.BufferGeometry();
+      geometry.setAttribute('position', new THREE.BufferAttribute(vertices, 3));
+      geometry.setIndex(new THREE.BufferAttribute(indices, 1));
+      geometry.computeBoundingBox();
+      const material = new THREE.MeshStandardMaterial({
+        color: bucketInfo(meshData.entity_type).color,
+        metalness: 0.0,
+        roughness: 0.85,
+        flatShading: true,
+        ...bucketMaterialOptions(meshData.entity_type),
+      });
+      const mesh = new THREE.Mesh(geometry, material);
+      mesh.name = meshData.label || `${meshData.entity_type || 'IfcProduct'} #${meshData.entity_id || ''}`;
+      group.add(mesh);
+      if (geometry.boundingBox) {
+        if (!hasBounds) {
+          bounds.copy(geometry.boundingBox);
+          hasBounds = true;
+        } else {
+          bounds.union(geometry.boundingBox);
+        }
+      }
+    }
+
+    function ensureTypeBuffer(typeName) {
+      let buf = typeBuffers.get(typeName);
+      if (!buf) {
+        buf = {
+          // buf.verts/buf.indices are always a zero-copy subarray VIEW over
+          // vertsRaw/indicesRaw sized to the actually-used length - every
+          // other consumer in this file (rebuildTypeMesh, boundsForIds,
+          // click picking, selection overlay) reads them as plain flat
+          // arrays and is unaffected by the growable-capacity scheme below.
+          verts: new Float32Array(0),
+          indices: new Uint32Array(0),
+          vertsRaw: null,
+          indicesRaw: null,
+          entityRanges: [],
+          // Per-range AABB [minX,minY,minZ,maxX,maxY,maxZ] aligned with
+          // entityRanges - the click-picking acceleration structure (a full
+          // triangle-scan raycast over tens of millions of merged triangles
+          // took 1-2 s per click on the structural model).
+          entityBounds: [],
+          rangesByEntityId: new Map(),
+        };
+        typeBuffers.set(typeName, buf);
+      }
+      return buf;
+    }
+
+    // Amortized-growth backing array (like a Vec/ArrayList): only reallocates
+    // (and copies the OLD portion) when capacity is exceeded, doubling each
+    // time. The previous implementation allocated an exact-fit array and
+    // copied the ENTIRE accumulated buffer on every single chunk - O(total
+    // size) per chunk, i.e. O(n * chunkCount) overall - which dominated warm-
+    // cache merge time on models with many chunks per type (measured ~7-11 s
+    // on the ~36M-triangle structural model). Appending now costs O(new data)
+    // amortized, matching the actual amount of new geometry per chunk.
+    function growCapacity(rawArray, usedLength, additionalLength, TypedArrayCtor) {
+      const needed = usedLength + additionalLength;
+      const capacity = rawArray ? rawArray.length : 0;
+      if (capacity >= needed) return rawArray;
+      const newCapacity = Math.max(needed, capacity * 2, 1024);
+      const grown = new TypedArrayCtor(newCapacity);
+      if (rawArray && usedLength > 0) {
+        grown.set(rawArray.subarray(0, usedLength));
+      }
+      return grown;
+    }
+
+    function rebuildTypeMesh(typeName, buf) {
+      const existing = typeMeshes.get(typeName);
+      if (existing) {
+        group.remove(existing);
+        existing.geometry.dispose();
+      }
+      const geometry = new THREE.BufferGeometry();
+      geometry.setAttribute('position', new THREE.BufferAttribute(buf.verts, 3));
+      geometry.setIndex(new THREE.BufferAttribute(buf.indices, 1));
+      // No vertex normals at all: every material renders with
+      // flatShading: true (shader-derived per-face normals), which both
+      // matches the Trimble-like faceted CAD look and removes what used to be
+      // a multi-second computeVertexNormals() pass over the full buffer on
+      // the final chunk (see docs/DECISIONS.md #17's loading-stall note).
+      geometry.computeBoundingBox();
+      // Single plain material by default (Step 1 behavior) - no groups, no
+      // multi-material array. applyEntityGroups()/applyRenderState() (Step 2)
+      // switches this to the heavier multi-material form only once a
+      // selection/visibility action is actually applied to this type; see the
+      // comment on applyEntityGroups for why this fast path matters.
+      const materials = ensureTypeMaterials(typeName);
+      const mesh = new THREE.Mesh(geometry, materials.normal);
+      mesh.name = typeName;
+      group.add(mesh);
+      typeMeshes.set(typeName, mesh);
+      if (geometry.boundingBox) {
+        if (!hasBounds) {
+          bounds.copy(geometry.boundingBox);
+          hasBounds = true;
+        } else {
+          bounds.union(geometry.boundingBox);
+        }
+      }
+    }
+
+    function appendChunkGroup(typeName, newVerts, newIndices, newEntityRanges) {
+      const buf = ensureTypeBuffer(typeName);
+      const vertexOffset = buf.verts.length / 3;
+      const indexOffset = buf.indices.length;
+      const usedVerts = buf.verts.length;
+      const usedIndices = buf.indices.length;
+
+      buf.vertsRaw = growCapacity(buf.vertsRaw, usedVerts, newVerts.length, Float32Array);
+      buf.vertsRaw.set(newVerts, usedVerts);
+
+      buf.indicesRaw = growCapacity(buf.indicesRaw, usedIndices, newIndices.length, Uint32Array);
+      for (let i = 0; i < newIndices.length; i++) {
+        buf.indicesRaw[usedIndices + i] = newIndices[i] + vertexOffset;
+      }
+
+      for (const rng of newEntityRanges) {
+        const buckets = entityBucketsById.get(rng.entityId);
+        if (!buckets) {
+          entityBucketsById.set(rng.entityId, [typeName]);
+        } else if (!buckets.includes(typeName)) {
+          buckets.push(typeName);
+        }
+        buf.entityRanges.push({
+          entityId: rng.entityId,
+          indexStart: indexOffset + rng.indexStart,
+          indexCount: rng.indexCount,
+        });
+        // AABB from the chunk-LOCAL arrays while they are hot in cache;
+        // indices here are pre-rebase, i.e. they address newVerts directly.
+        const bounds = new Float32Array([Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity]);
+        const rangeEnd = rng.indexStart + rng.indexCount;
+        for (let i = rng.indexStart; i < rangeEnd; i++) {
+          const v = newIndices[i] * 3;
+          const x = newVerts[v], y = newVerts[v + 1], z = newVerts[v + 2];
+          if (x < bounds[0]) bounds[0] = x;
+          if (y < bounds[1]) bounds[1] = y;
+          if (z < bounds[2]) bounds[2] = z;
+          if (x > bounds[3]) bounds[3] = x;
+          if (y > bounds[4]) bounds[4] = y;
+          if (z > bounds[5]) bounds[5] = z;
+        }
+        buf.entityBounds.push(bounds);
+        const ranges = buf.rangesByEntityId.get(rng.entityId) || [];
+        ranges.push({
+          indexStart: indexOffset + rng.indexStart,
+          indexCount: rng.indexCount,
+        });
+        buf.rangesByEntityId.set(rng.entityId, ranges);
+      }
+
+      // Zero-copy views sized to the actually-used length - unused capacity
+      // tail is never touched by consumers (all of them iterate up to
+      // buf.verts.length/buf.indices.length, not the raw backing capacity).
+      buf.verts = buf.vertsRaw.subarray(0, usedVerts + newVerts.length);
+      buf.indices = buf.indicesRaw.subarray(0, usedIndices + newIndices.length);
+      rebuildTypeMesh(typeName, buf);
+    }
+
+    // Binary geometry chunk format (see native_geometry_stream.py's
+    // serialize_chunk()/deserialize_chunk() for the authoritative spec - keep
+    // this parser in sync with that module if the format changes). All integers
+    // are little-endian uint32; vertex floats are float32.
+    function parseChunkBuffer(arrayBuffer) {
+      const view = new DataView(arrayBuffer);
+      const decoder = new TextDecoder('utf-8');
+      let offset = 0;
+
+      const magic = String.fromCharCode(
+        view.getUint8(0), view.getUint8(1), view.getUint8(2), view.getUint8(3)
+      );
+      offset += 4;
+      if (magic !== 'IFCG') {
+        throw new Error(`Bad geometry chunk magic: ${magic}`);
+      }
+      const version = view.getUint32(offset, true); offset += 4;
+      const isFinal = view.getUint32(offset, true) !== 0; offset += 4;
+      const elementsInChunk = view.getUint32(offset, true); offset += 4;
+      const elementsProcessedTotal = view.getUint32(offset, true); offset += 4;
+      const groupCount = view.getUint32(offset, true); offset += 4;
+
+      const groups = [];
+      for (let g = 0; g < groupCount; g++) {
+        const nameLen = view.getUint32(offset, true); offset += 4;
+        const typeName = decoder.decode(new Uint8Array(arrayBuffer, offset, nameLen));
+        offset += nameLen;
+
+        const vertexCount = view.getUint32(offset, true); offset += 4;
+        const vertsByteLen = vertexCount * 3 * 4;
+        const verts = new Float32Array(arrayBuffer.slice(offset, offset + vertsByteLen));
+        offset += vertsByteLen;
+
+        const indexCount = view.getUint32(offset, true); offset += 4;
+        const indicesByteLen = indexCount * 4;
+        const indices = new Uint32Array(arrayBuffer.slice(offset, offset + indicesByteLen));
+        offset += indicesByteLen;
+
+        const entityRangeCount = view.getUint32(offset, true); offset += 4;
+        const entityRanges = [];
+        for (let e = 0; e < entityRangeCount; e++) {
+          const entityId = view.getUint32(offset, true); offset += 4;
+          const indexStart = view.getUint32(offset, true); offset += 4;
+          const idxCount = view.getUint32(offset, true); offset += 4;
+          entityRanges.push({ entityId, indexStart, indexCount: idxCount });
+        }
+        groups.push({ typeName, verts, indices, entityRanges });
+      }
+
+      return { version, isFinal, elementsInChunk, elementsProcessedTotal, groups };
+    }
+
+    // Benchmark instrumentation - armed by the host tagging chunk metadata
+    // with bench=true (IFC_VIEWER_BENCH_LOG mode). Events travel over the
+    // existing console-message channel as '[bench] {json}' lines; the Qt host
+    // stamps its own clock on receipt, so no JS/Python clock sync is needed -
+    // JS-side durations ride along as payload fields.
+    const bench = { enabled: false, firstChunkRendered: false };
+    function benchLog(event, data) {
+      if (!bench.enabled) return;
+      console.log(`[bench] ${JSON.stringify({ event, ...(data || {}) })}`);
+    }
+
+    // Early-camera state: auto-fit once on the first streamed chunk, then a
+    // final fit only if the user has not taken the camera over meanwhile.
+    let hasAutoFitted = false;
+    let userInteractedSinceLoad = false;
+
+    async function loadGeometryChunk(url, metadata) {
+      try {
+        if (metadata && metadata.bench) bench.enabled = true;
+        const tFetchStart = performance.now();
+        const response = await fetch(url);
+        if (!response.ok) {
+          throw new Error(`HTTP ${response.status}`);
+        }
+        const arrayBuffer = await response.arrayBuffer();
+        const tParseStart = performance.now();
+        const chunk = parseChunkBuffer(arrayBuffer);
+        const tMergeStart = performance.now();
+        for (const group of chunk.groups) {
+          if (group.verts.length && group.indices.length) {
+            appendChunkGroup(group.typeName, group.verts, group.indices, group.entityRanges);
+          }
+        }
+        const suffix = chunk.isFinal ? ' (complete)' : '...';
+        status.textContent = `${chunk.elementsProcessedTotal} elements loaded${suffix}`;
+        if (!hasAutoFitted && hasBounds) {
+          // Early camera: frame the model as soon as the FIRST chunk lands so
+          // the user can inspect/orbit the building shell while the rest is
+          // still streaming.
+          hasAutoFitted = fitScene();
+        } else if (chunk.isFinal && !userInteractedSinceLoad) {
+          // Final re-frame only when the user has not taken over the camera -
+          // yanking the view away mid-orbit is worse than a slightly loose fit.
+          fitScene();
+        }
+        render();
+        if (bench.enabled) {
+          const tDone = performance.now();
+          benchLog('chunk_rendered', {
+            bytes: arrayBuffer.byteLength,
+            fetchMs: tParseStart - tFetchStart,
+            parseMs: tMergeStart - tParseStart,
+            mergeRenderMs: tDone - tMergeStart,
+            elements: chunk.elementsProcessedTotal,
+            isFinal: chunk.isFinal,
+          });
+          if (!bench.firstChunkRendered) {
+            bench.firstChunkRendered = true;
+            benchLog('first_chunk_rendered', {});
+          }
+          if (chunk.isFinal) {
+            benchLog('final_rendered', {
+              drawCalls: renderer.info.render.calls,
+              triangles: renderer.info.render.triangles,
+              geometries: renderer.info.memory.geometries,
+            });
+            // Probes must start only after the LAST chunk is actually merged
+            // and rendered - scheduling them host-side off final_chunk_emitted
+            // fires way too early on warm cache runs, where all chunks are
+            // emitted instantly but the JS queue is still merging for many
+            // seconds (measured: probes overlapping merge reported 9.8 FPS on
+            // a scene that renders at 55+ FPS once settled).
+            setTimeout(() => { benchRunProbes(); }, 2000);
+          }
+        }
+      } catch (error) {
+        console.error('Failed to load geometry chunk', url, error);
+        status.textContent = `Geometry chunk load failed: ${error}`;
+      }
+    }
+
+    // Qt emits extraction results faster than Chromium necessarily fetches and
+    // merges them. Running all async loads concurrently multiplies temporary
+    // ArrayBuffer/typed-array memory and can terminate the WebEngine renderer
+    // on large IFC files. Keep one fetch/merge in flight and preserve order.
+    let geometryChunkQueue = Promise.resolve();
+    function enqueueGeometryChunk(url, metadata) {
+      geometryChunkQueue = geometryChunkQueue
+        .then(() => loadGeometryChunk(url, metadata))
+        .catch((error) => {
+          console.error('Geometry chunk queue failed', url, error);
+          status.textContent = `Geometry chunk load failed: ${error}`;
+        });
+      return geometryChunkQueue;
+    }
+
+    function clearGeometryChunks() {
+      hasAutoFitted = false;
+      userInteractedSinceLoad = false;
+      bench.firstChunkRendered = false;
+      clearPreview();
+    }
+
+    function fitBounds(box, { distanceScale = 1.5, minDistance = 200 } = {}) {
+      if (!box) return false;
+      const size = new THREE.Vector3();
+      const center = new THREE.Vector3();
+      box.getSize(size);
+      box.getCenter(center);
+      const span = Math.max(size.x, size.y, size.z, 1e-3);
+      // Distance at which `span` exactly fills the vertical FOV, scaled out a
+      // bit for margin - unlike the old flat span*1.8, this stays correct for
+      // small element-sized boxes too (Zoom In on a single wall/bolt).
+      const fovDistance = (span * 0.5) / Math.tan(THREE.MathUtils.degToRad(camera.fov * 0.5));
+      const distance = Math.max(fovDistance * distanceScale, minDistance);
+      controls.target.copy(center);
+      const direction = camera.position.clone().sub(controls.target);
+      if (!Number.isFinite(direction.length()) || direction.length() <= 0.01) {
+        direction.set(1, 1, 1);
+      }
+      direction.normalize().multiplyScalar(distance);
+      camera.position.copy(center).add(direction);
+      configureCameraClipping();
+      controls.update();
+      render();
+      return true;
+    }
+
+    function boundsForIds(ids) {
+      if (!ids || !ids.length) return null;
+      // Uses the per-entity AABBs built during chunk merge (same acceleration
+      // structure as click picking) instead of scanning every selected vertex.
+      // CRITICAL: entityBounds are in the meshes' LOCAL space (Z-up, before
+      // the group's -90deg X rotation) while the camera/controls operate in
+      // WORLD space - the previous implementation fed local-space centers
+      // straight into fitBounds, which sent Zoom In to a point with Y/Z
+      // swapped (visibly "zooming to nowhere"). Transform each box through
+      // the mesh's matrixWorld before unioning.
+      const selectedBounds = new THREE.Box3();
+      const entityBox = new THREE.Box3();
+      let found = false;
+      const idSet = new Set(ids);
+      for (const [typeName, buf] of typeBuffers) {
+        const mesh = typeMeshes.get(typeName);
+        if (!mesh) continue;
+        mesh.updateWorldMatrix(true, false);
+        for (let i = 0; i < buf.entityRanges.length; i += 1) {
+          if (!idSet.has(buf.entityRanges[i].entityId)) continue;
+          const bb = buf.entityBounds[i];
+          if (!bb || bb[0] === Infinity) continue;
+          entityBox.min.set(bb[0], bb[1], bb[2]);
+          entityBox.max.set(bb[3], bb[4], bb[5]);
+          entityBox.applyMatrix4(mesh.matrixWorld);
+          selectedBounds.union(entityBox);
+          found = true;
+        }
+      }
+      return found ? selectedBounds : null;
+    }
+
+    function fitScene() {
+      if (!hasBounds) return false;
+      return fitBounds(bounds);
+    }
+
+    function fitIds(ids) {
+      const box = boundsForIds(ids);
+      if (!box) return false;
+      // minDistance is deliberately tiny: the FOV-based distance in
+      // fitBounds already frames the box correctly at any element size, and
+      // a large floor (the old 80) kept single small elements far away.
+      return fitBounds(box, { distanceScale: 1.35, minDistance: 0.5 });
+    }
+
+    function fitSelection() {
+      return fitIds(Array.from(selectedIds));
+    }
+
+    function focusSelection(ids = null) {
+      const requestedIds = Array.isArray(ids) ? ids : [];
+      if (requestedIds.length && fitIds(requestedIds)) {
+        status.textContent = 'Selection framed';
+        return true;
+      }
+      if (fitSelection()) {
+        status.textContent = 'Selection framed';
+        return true;
+      }
+      if (fitScene()) {
+        status.textContent = requestedIds.length
+          ? 'Selection bounds were not available; camera fitted the whole model.'
+          : 'Selected elements were not available; camera fitted the whole model.';
+        return true;
+      }
+      status.textContent = 'No geometry available yet';
+      return false;
+    }
+
+    function loadPreview(meshes, clearFirst = true) {
+      if (clearFirst) clearPreview();
+      for (const mesh of meshes || []) {
+        addMesh(mesh);
+      }
+      status.textContent = meshes && meshes.length ? `${meshes.length} mesh(es) loaded` : 'No preview geometry available';
+      fitScene();
+      render();
+    }
+
+    // On-demand rendering (investigating docs/DECISIONS.md #18's flicker
+    // report): previously animate() called render() unconditionally every
+    // single frame forever, even with a fully static scene (camera at rest,
+    // nothing selected) - for a CAD-like viewer where the vast majority of
+    // time nothing is actually changing, this means constant GPU
+    // present/composite work with no visual benefit, which is both wasteful
+    // and maximizes exposure to any intermittent frame-presentation glitch
+    // (more frames rendered = more chances to hit one). needsRender is set
+    // whenever something that could actually change the picture happens
+    // (camera moved, including during OrbitControls damping decay - 'change'
+    // keeps firing until it settles; window resized; geometry/selection
+    // state changed) and animate() only calls render() when set, instead of
+    // unconditionally - standard practice for static/CAD-like three.js
+    // scenes, not exclusive to chasing this specific bug. (needsRender itself
+    // is declared near the top of the module now - see the comment there.)
+    function requestRender() {
+      needsRender = true;
+    }
+
+    // Circuit breaker against a possible OrbitControls damping edge case:
+    // if enableDamping's decay never converges exactly to zero (a documented
+    // floating-point residual-oscillation risk in some three.js versions),
+    // 'change' could keep firing forever even with zero real interaction,
+    // defeating the on-demand-rendering gate above (it would still render
+    // every frame, just via requestRender() instead of unconditionally) -
+    // this was observed via a live DevTools Performance recording showing
+    // sustained WebGL rendering activity (repeated gl.uniform3f calls, i.e.
+    // real render() calls) minutes after the last real user interaction, with
+    // no click/selection/camera drag happening during the recording. Once
+    // more than GESTURE_SETTLE_MS has passed since the last genuine user
+    // gesture (pointerdown or wheel), further 'change'-triggered renders are
+    // suppressed regardless of why 'change' fired - normal OrbitControls
+    // damping settles in well under this window, so this should never affect
+    // legitimate interaction.
+    const GESTURE_SETTLE_MS = 2000;
+    let lastUserGestureTime = 0;
+    let isDragging = false;
+    renderer.domElement.addEventListener('pointerdown', () => {
+      isDragging = true;
+      userInteractedSinceLoad = true;
+      lastUserGestureTime = performance.now();
+    });
+    // Keep the gesture timer alive throughout a drag longer than
+    // GESTURE_SETTLE_MS (pointerdown alone only marks the start) - listened
+    // on window, not just the canvas, so a drag that ends with the pointer
+    // released outside the canvas still correctly stops isDragging (mirrors
+    // the click-vs-drag pointerup handling below).
+    window.addEventListener('pointermove', () => {
+      if (isDragging) lastUserGestureTime = performance.now();
+    });
+    window.addEventListener('pointerup', () => {
+      isDragging = false;
+    });
+    renderer.domElement.addEventListener('wheel', () => {
+      userInteractedSinceLoad = true;
+      lastUserGestureTime = performance.now();
+    }, { passive: true });
+
+    function render() {
+      controls.update();
+      renderer.render(scene, camera);
+    }
+
+    function onResize() {
+      const width = stage.clientWidth;
+      const height = stage.clientHeight;
+      camera.aspect = width / height;
+      camera.updateProjectionMatrix();
+      renderer.setSize(width, height);
+      render();
+    }
+
+    // Camera-motion FPS probes for the benchmark harness. Each frame calls
+    // render() directly (bypassing the on-demand needsRender gate), so the
+    // counted frames are real full renders - this measures render throughput,
+    // not the idle loop (which by design renders nothing at rest).
+    function benchSpinProbe(seconds, mutateCamera) {
+      return new Promise((resolve) => {
+        const started = performance.now();
+        let frames = 0;
+        const step = () => {
+          const elapsed = (performance.now() - started) / 1000;
+          if (elapsed >= seconds) {
+            resolve({ frames, seconds: elapsed, fps: frames / elapsed });
+            return;
+          }
+          mutateCamera(elapsed);
+          configureCameraClipping();
+          render();
+          frames += 1;
+          requestAnimationFrame(step);
+        };
+        requestAnimationFrame(step);
+      });
+    }
+
+    async function benchRunProbes() {
+      if (!bench.enabled) {
+        console.log('[bench] {"event":"probes_complete","skipped":true}');
+        return;
+      }
+      render();
+      benchLog('renderer_info', {
+        drawCalls: renderer.info.render.calls,
+        triangles: renderer.info.render.triangles,
+        geometries: renderer.info.memory.geometries,
+        pixelRatio: renderer.getPixelRatio(),
+      });
+      const yAxis = new THREE.Vector3(0, 1, 0);
+      const orbit = await benchSpinProbe(4, () => {
+        const offset = camera.position.clone().sub(controls.target);
+        offset.applyAxisAngle(yAxis, 0.015);
+        camera.position.copy(controls.target).add(offset);
+        camera.lookAt(controls.target);
+      });
+      benchLog('orbit_fps', orbit);
+      const baseOffset = camera.position.clone().sub(controls.target);
+      const zoom = await benchSpinProbe(3, (elapsed) => {
+        const scale = 1 + 0.35 * Math.sin(elapsed * 2 * Math.PI);
+        camera.position.copy(controls.target).add(baseOffset.clone().multiplyScalar(scale));
+        camera.lookAt(controls.target);
+      });
+      camera.position.copy(controls.target).add(baseOffset);
+      camera.lookAt(controls.target);
+      render();
+      benchLog('zoom_fps', zoom);
+
+      // Click-picking probe: accelerated AABB picking vs the full triangle
+      // scan at the same screen points (full scan sampled sparsely - it is
+      // the multi-second baseline). Mismatches validate the accelerated
+      // implementation against the reference one on the real model.
+      const rect = renderer.domElement.getBoundingClientRect();
+      const gridPoints = [];
+      for (let gx = 1; gx <= 4; gx++) {
+        for (let gy = 1; gy <= 4; gy++) {
+          gridPoints.push([rect.width * gx / 5, rect.height * gy / 5]);
+        }
+      }
+      const pickAt = (px, py, impl) => {
+        pointer.x = (px / rect.width) * 2 - 1;
+        pointer.y = -(py / rect.height) * 2 + 1;
+        raycaster.setFromCamera(pointer, camera);
+        const t0 = performance.now();
+        const entityId = impl();
+        return { ms: performance.now() - t0, entityId };
+      };
+      let accTotal = 0, accMax = 0, accHits = 0, mismatches = 0;
+      for (const [px, py] of gridPoints) {
+        const r = pickAt(px, py, resolveClickEntityAccelerated);
+        accTotal += r.ms;
+        accMax = Math.max(accMax, r.ms);
+        if (r.entityId !== null) accHits += 1;
+      }
+
+      // Hit-targeted points: project a sample of entity-AABB centres to the
+      // screen so the probe measures the case users actually complain about -
+      // clicking ON the building (a miss is cheap in both implementations,
+      // the multi-second full-scan cost only shows on hits).
+      const hitPoints = [];
+      const centreV = new THREE.Vector3();
+      for (const [typeName, mesh] of typeMeshes) {
+        const buf = typeBuffers.get(typeName);
+        if (!buf || !buf.entityBounds.length) continue;
+        const step = Math.max(1, Math.floor(buf.entityBounds.length / 3));
+        for (let i = 0; i < buf.entityBounds.length && hitPoints.length < 18; i += step) {
+          const bb = buf.entityBounds[i];
+          centreV.set((bb[0] + bb[3]) / 2, (bb[1] + bb[4]) / 2, (bb[2] + bb[5]) / 2);
+          centreV.applyMatrix4(mesh.matrixWorld);
+          centreV.project(camera);
+          if (centreV.x < -0.95 || centreV.x > 0.95 || centreV.y < -0.95 || centreV.y > 0.95 || centreV.z > 1) continue;
+          hitPoints.push([(centreV.x + 1) / 2 * rect.width, (1 - centreV.y) / 2 * rect.height]);
+        }
+      }
+      let hitTotal = 0, hitMax = 0, hitCount = 0;
+      for (const [px, py] of hitPoints) {
+        const r = pickAt(px, py, resolveClickEntityAccelerated);
+        hitTotal += r.ms;
+        hitMax = Math.max(hitMax, r.ms);
+        if (r.entityId !== null) hitCount += 1;
+      }
+      let fullTotal = 0, fullMax = 0;
+      const fullSample = hitPoints.slice(0, 3);
+      for (const [px, py] of fullSample) {
+        const acc = pickAt(px, py, resolveClickEntityAccelerated);
+        const full = pickAt(px, py, resolveClickEntityFullScan);
+        fullTotal += full.ms;
+        fullMax = Math.max(fullMax, full.ms);
+        if (acc.entityId !== full.entityId) mismatches += 1;
+      }
+      benchLog('click_probe', {
+        points: gridPoints.length,
+        acceleratedAvgMs: accTotal / gridPoints.length,
+        acceleratedMaxMs: accMax,
+        acceleratedHits: accHits,
+        hitPoints: hitPoints.length,
+        hitAvgMs: hitPoints.length ? hitTotal / hitPoints.length : null,
+        hitMaxMs: hitMax,
+        hitActualHits: hitCount,
+        fullScanSample: fullSample.length,
+        fullScanAvgMs: fullSample.length ? fullTotal / fullSample.length : null,
+        fullScanMaxMs: fullMax,
+        mismatches,
+      });
+
+      // End-to-end click: report a real picked entity to the host and let the
+      // Python side stamp its own timings (click_apply_selection) plus the
+      // returning set_selection overlay rebuild. Give the round-trip a moment
+      // to land in the log before signalling completion.
+      let e2eEntity = null;
+      for (const [px, py] of hitPoints) {
+        const r = pickAt(px, py, resolveClickEntityAccelerated);
+        if (r.entityId !== null) { e2eEntity = r.entityId; break; }
+      }
+      if (e2eEntity !== null) {
+        benchLog('e2e_click_sent', { entityId: e2eEntity });
+        reportElementClick({ localId: e2eEntity, cleared: false });
+        await new Promise((resolve) => setTimeout(resolve, 2000));
+      }
+
+      benchLog('probes_complete', {});
+    }
+
+    window.__clearPreview = clearPreview;
+    window.__fitScene = fitScene;
+    window.__fitSelection = fitSelection;
+    window.__focusSelection = focusSelection;
+    window.__loadPreview = loadPreview;
+    window.__loadGeometryChunk = loadGeometryChunk;
+    window.__enqueueGeometryChunk = enqueueGeometryChunk;
+    window.__clearGeometryChunks = clearGeometryChunks;
+    window.__setSelection = setSelection;
+    window.__setVisibility = setVisibility;
+    window.__setRenderProfile = setRenderProfile;
+    window.__benchRunProbes = benchRunProbes;
+    window.addEventListener('resize', onResize);
+    clearPreview();
+    loadPreview(__INITIAL_MESHES_JSON__, true);
+
+    // Diagnostic: periodic JS heap sample (investigating the "flicker starts
+    // after several minutes, then persists" report - see docs/DECISIONS.md
+    // #18). performance.memory is Chromium-only/non-standard but available in
+    // QtWebEngine; a steadily growing usedJSHeapSize over many samples would
+    // indicate a genuine JS-side leak rather than a one-off GPU/driver event.
+    if (performance.memory) {
+      setInterval(() => {
+        const usedMb = (performance.memory.usedJSHeapSize / 1048576).toFixed(1);
+        const totalMb = (performance.memory.totalJSHeapSize / 1048576).toFixed(1);
+        console.log(`[diag] JS heap: ${usedMb}/${totalMb} MB, type meshes: ${typeMeshes.size}, context loss count: ${contextLossCount}`);
+      }, 30000);
+    }
+
+    function animate() {
+      requestAnimationFrame(animate);
+      if (needsRender) {
+        needsRender = false;
+        // Suppress 'change'-triggered renders once well past any real
+        // interaction (or if there was never any) - see the circuit-breaker
+        // comment above. Direct render() calls elsewhere (load/resize/
+        // selection/fitScene) are unaffected, they never go through this
+        // gate - so this cannot suppress the legitimate initial-load render.
+        const sinceGesture = performance.now() - lastUserGestureTime;
+        if (sinceGesture < GESTURE_SETTLE_MS) {
+          render();
+        }
+      }
+    }
+    animate();
+  </script>
+</body>
+</html>

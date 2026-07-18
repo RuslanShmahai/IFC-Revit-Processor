@@ -1,6 +1,8 @@
 """IfcViewerPanel mixin: IFC structure tree (QTreeWidget build/style/lazy-load)."""
 from __future__ import annotations
 
+from collections import defaultdict
+
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QBrush, QColor, QIcon
 from PySide6.QtWidgets import (
@@ -15,7 +17,6 @@ from PySide6.QtWidgets import (
     QStyle,
     QTabWidget,
     QToolButton,
-    QTreeView,
     QTreeWidget,
     QTreeWidgetItem,
     QVBoxLayout,
@@ -274,6 +275,10 @@ class ViewerPanelTreeMixin:
         self._current_structure_entity = None
         self._current_selection_ids = []
         self._checked_structure_ids = []
+        if hasattr(self, "_clear_checked_structure_cache"):
+            self._clear_checked_structure_cache()
+        if hasattr(self, "_schedule_checked_structure_reconcile"):
+            self._schedule_checked_structure_reconcile()
         self.structure_tree.blockSignals(True)
         self.structure_tree.clear()
         self.structure_tree.blockSignals(False)
@@ -379,6 +384,11 @@ class ViewerPanelTreeMixin:
             return (len(order), group_name.lower())
 
     def _structure_item_is_expandable(self, entity_id: int) -> bool:
+        index = self._structure_index
+        if index is None:
+            return False
+        if index.node_kind(entity_id) == "IFCBUILDINGSTOREY":
+            return bool(index.storey_assemblies(entity_id) or index.storey_loose_groups(entity_id) or self._structure_expandable_children(entity_id))
         return bool(self._structure_expandable_children(entity_id))
 
     def toggle_structure_tree(self) -> None:
@@ -399,6 +409,8 @@ class ViewerPanelTreeMixin:
             self.structure_toggle.setText("▾")
             self.structure_toggle.setToolTip("Collapse IFC structure tree")
             self._update_structure_state_label()
+            if hasattr(self, "_schedule_checked_structure_reconcile"):
+                self._schedule_checked_structure_reconcile()
             if self._structure_splitter_saved_sizes:
                 self.structure_splitter.setSizes(self._structure_splitter_saved_sizes)
             else:
@@ -530,6 +542,8 @@ class ViewerPanelTreeMixin:
                 finally:
                     self.structure_tree.blockSignals(False)
                     self._structure_tree_updating = False
+                if hasattr(self, "_refresh_checked_structure_cache_for_branch"):
+                    self._refresh_checked_structure_cache_for_branch(item)
             return
 
         entity_id = self._structure_item_entity_id(item)
@@ -581,6 +595,8 @@ class ViewerPanelTreeMixin:
             finally:
                 self.structure_tree.blockSignals(False)
                 self._structure_tree_updating = False
+            if hasattr(self, "_refresh_checked_structure_cache_for_branch"):
+                self._refresh_checked_structure_cache_for_branch(item)
 
     def _structure_item_entity_id(self, item: QTreeWidgetItem) -> int | None:
         raw = item.data(0, Qt.UserRole)

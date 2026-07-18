@@ -2,7 +2,10 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any
+
+# Mirrors process_ifc_ui.DESTRUCTIVE_STEPS (kept literal here so report
+# rendering stays importable without the UI module).
+_DESTRUCTIVE_STEP_METHODS = frozenset({"hide_trimble_extra_groups"})
 
 
 def _as_string_path(value: object) -> str:
@@ -67,6 +70,25 @@ def render_processing_report_markdown(payload: dict[str, object]) -> str:
                 lines.append(f"  - {stats}")
     else:
         lines.append("- None")
+
+    destructive_ran = {
+        name: stats
+        for name, stats in (step_stats.items() if isinstance(step_stats, dict) else [])
+        if any(marker in str(name) for marker in _DESTRUCTIVE_STEP_METHODS)
+    }
+    lines.extend(["", "## Destructive Changes"])
+    if destructive_ran:
+        lines.append(
+            "ВНИМАНИЕ: следующие шаги БЕЗВОЗВРАТНО удалили данные из выходного IFC "
+            "(шаг был явно включён пользователем):"
+        )
+        for name, stats in destructive_ran.items():
+            lines.append(f"- {name}")
+            if isinstance(stats, dict):
+                for key, value in stats.items():
+                    lines.append(f"  - {key}: {value}")
+    else:
+        lines.append("- None (деструктивные шаги не выполнялись)")
 
     lines.extend(["", "## Validation Messages"])
     validation_messages = payload.get("validation_messages", [])

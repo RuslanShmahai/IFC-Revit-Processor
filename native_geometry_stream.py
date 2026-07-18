@@ -34,20 +34,52 @@ from __future__ import annotations
 
 import os
 import struct
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Callable
 
 import ifcopenshell
 import ifcopenshell.geom as geom
 import numpy as np
 
 CHUNK_MAGIC = b"IFCG"
-CHUNK_FORMAT_VERSION = 1
+# v2: group names are material buckets ("TYPE|#rrggbb|a.aa"), not bare IFC type
+# names - binary layout is unchanged, but cached v1 chunk sets must be
+# re-extracted so the viewer gets real material colors (see manifest check in
+# native_viewer_app.py).
+CHUNK_FORMAT_VERSION = 2
 
 GEOMETRY_LIBRARY = "hybrid-cgal-simple-opencascade"
 EXCLUDE_TYPES = ["IfcSpace", "IfcOpeningElement"]
-DEFAULT_ELEMENTS_PER_CHUNK = 500
+# Each browser-side append has to merge the accumulated typed arrays. Small
+# chunks therefore amplify both copying and peak memory on large models. 4k
+# keeps progressive feedback while limiting a ~25k-element model to a handful
+# of merges instead of roughly fifty.
+DEFAULT_ELEMENTS_PER_CHUNK = 4_000
+# The very first chunk is deliberately small: after ifcopenshell.open()'s
+# unavoidable ~30 s on a large model, the user should see geometry within the
+# first extraction seconds, not after another 4 000 elements.
+FIRST_CHUNK_ELEMENTS = 512
+# Visually dominant classes are extracted in a first iterator pass so the
+# earliest chunks sketch the building (slabs/walls/roofs/columns...) instead of
+# whatever entity order the file happens to have; rebar, fasteners and other
+# small parts follow in the second pass. Passing the same list to pass 1's
+# include and pass 2's exclude keeps subtype handling symmetric - every
+# element is emitted exactly once.
+PRIORITY_TYPES = [
+    "IfcSlab",
+    "IfcWall",
+    "IfcRoof",
+    "IfcColumn",
+    "IfcBeam",
+    "IfcCurtainWall",
+    "IfcWindow",
+    "IfcDoor",
+    "IfcStair",
+    "IfcStairFlight",
+    "IfcFooting",
+    "IfcPlate",
+]
 
 _EMPTY_F32 = np.empty(0, dtype=np.float32)
 _EMPTY_U32 = np.empty(0, dtype=np.uint32)
@@ -130,7 +162,102 @@ class _GroupAccumulator:
         )
 
 
-def make_settings() -> "geom.settings":
+def bucket_ifc_type(bucket_name: str) -> str:
+    """IFC type part of a group/bucket key ("IFCWALL|#aabbcc|1.00" -> "IFCWALL").
+    Bare type-name keys (no style info) pass through unchanged."""
+    return bucket_name.split("|", 1)[0]
+
+
+def _clamp01(value: float) -> float:
+    return min(max(value, 0.0), 1.0)
+
+
+def _float_component(value: object) -> float:
+    """The IfcOpenShell SWIG wrapper exposes colour components either as plain
+    float properties or as zero-arg methods depending on version - accept both."""
+    if callable(value):
+        value = value()
+    return float(value)  # type: ignore[arg-type]
+
+
+def _style_bucket_suffix(style: object) -> str | None:
+    """Return "#rrggbb|a.aa" for an iterator material style, or None when the
+    style carries no usable diffuse color (bucket falls back to the bare type
+    name and the JS side's per-type palette)."""
+    try:
+        diffuse = style.diffuse  # type: ignore[attr-defined]
+        r = _float_component(diffuse.r)
+        g = _float_component(diffuse.g)
+        b = _float_component(diffuse.b)
+    except Exception:  # noqa: BLE001 - wrapper API differences across versions
+        return None
+    if not all(value == value for value in (r, g, b)):  # NaN guard
+        return None
+    alpha = 1.0
+    try:
+        transparency = _float_component(style.transparency)  # type: ignore[attr-defined]
+        # NaN means "not set" in the IfcOpenShell wrapper - keep opaque then.
+        if transparency == transparency and 0.0 < transparency <= 1.0:
+            alpha = _clamp01(1.0 - transparency)
+    except Exception:  # noqa: BLE001
+        pass
+    hex_part = f"#{round(_clamp01(r) * 255):02x}{round(_clamp01(g) * 255):02x}{round(_clamp01(b) * 255):02x}"
+    return f"{hex_part}|{alpha:.2f}"
+
+
+def split_element_buckets(
+    type_name: str,
+    geometry: object,
+    verts_f32: np.ndarray,
+    faces_u32: np.ndarray,
+) -> list[tuple[str, np.ndarray, np.ndarray]]:
+    """Split one tessellated element into per-material buckets keyed
+    "TYPE|#rrggbb|a.aa" (real IFC surface-style colors, Trimble-like rendering)
+    or the bare type name when no style info is available. Most elements have a
+    single style and are returned as-is; only genuinely multi-material elements
+    (e.g. window frame + glazing) pay for a triangle split with vertex
+    compaction."""
+    materials = getattr(geometry, "materials", None) or ()
+    if not materials:
+        return [(type_name, verts_f32, faces_u32)]
+
+    suffixes = [_style_bucket_suffix(style) for style in materials]
+
+    def bucket_key(material_index: int) -> str:
+        if 0 <= material_index < len(suffixes) and suffixes[material_index] is not None:
+            return f"{type_name}|{suffixes[material_index]}"
+        return type_name
+
+    ids_buffer = getattr(geometry, "material_ids_buffer", None)
+    material_ids = np.frombuffer(ids_buffer, dtype=np.int32) if ids_buffer else None
+    if (
+        len(materials) == 1
+        or material_ids is None
+        or material_ids.size != faces_u32.size // 3
+        or int(material_ids.min()) == int(material_ids.max())
+    ):
+        first_id = int(material_ids[0]) if material_ids is not None and material_ids.size else 0
+        return [(bucket_key(first_id), verts_f32, faces_u32)]
+
+    result: list[tuple[str, np.ndarray, np.ndarray]] = []
+    triangles = faces_u32.reshape(-1, 3)
+    vertices = verts_f32.reshape(-1, 3)
+    for material_index in np.unique(material_ids):
+        subset = triangles[material_ids == material_index]
+        if not subset.size:
+            continue
+        used_vertices, inverse = np.unique(subset.ravel(), return_inverse=True)
+        result.append(
+            (
+                bucket_key(int(material_index)),
+                np.ascontiguousarray(vertices[used_vertices].ravel(), dtype=np.float32),
+                inverse.astype(np.uint32),
+            )
+        )
+    return result
+
+
+def make_settings() -> geom.settings:
     settings = geom.settings()
     for name, value in (
         ("use-world-coords", True),
@@ -152,37 +279,50 @@ def stream_geometry(
     on_chunk: Callable[[GeometryChunk], None],
     num_threads: int | None = None,
     elements_per_chunk: int = DEFAULT_ELEMENTS_PER_CHUNK,
-    settings: "geom.settings | None" = None,
+    settings: geom.settings | None = None,
+    should_cancel: Callable[[], bool] | None = None,
+    priority_types: list[str] | None = None,
+    first_chunk_elements: int = FIRST_CHUNK_ELEMENTS,
 ) -> int:
     """Extract full-model geometry grouped by IFC type, calling on_chunk
     incrementally. Returns the total number of elements with tessellated
     geometry that were processed.
+
+    Extraction runs in two iterator passes: visually dominant classes first
+    (priority_types, default PRIORITY_TYPES), everything else second - so the
+    earliest chunks show the building shell. The first emitted chunk is capped
+    at first_chunk_elements for the fastest possible first pixel; later chunks
+    use elements_per_chunk. Pass priority_types=[] to restore single-pass
+    file-order extraction.
 
     Do not pass num_threads > 1 together with cache-shapes=True on the settings
     object - confirmed to segfault (see docs/DECISIONS.md #14). This function's
     own make_settings() never sets cache-shapes, but a caller-supplied settings
     object must respect the same rule.
     """
-    threads = num_threads or os.cpu_count() or 4
+    # Leave a couple of cores free: extraction runs concurrently with the
+    # chunk HTTP server thread and Chromium's fetch/merge in the same session,
+    # and a fully saturated CPU starved chunk fetches for tens of seconds
+    # (measured 30 s for one chunk on the 16-core benchmark machine).
+    threads = num_threads or max((os.cpu_count() or 4) - 2, 1)
     active_settings = settings or make_settings()
+    priority = list(PRIORITY_TYPES if priority_types is None else priority_types)
 
-    it = geom.iterator(
-        active_settings,
-        str(source),
-        threads,
-        exclude=EXCLUDE_TYPES,
-        geometry_library=GEOMETRY_LIBRARY,
-    )
-    ok = it.initialize()
-    if not ok:
+    # Open the file ONCE and hand the parsed model to both iterator passes.
+    # Passing a path string instead makes each iterator re-parse the whole file -
+    # measured as ~+24 s of cold T6 on the 370 MB model when the second pass
+    # was added.
+    model = ifcopenshell.open(str(source))
+    if should_cancel is not None and should_cancel():
         return 0
 
     pending: dict[str, _GroupAccumulator] = {}
     total_processed = 0
     since_last_chunk = 0
+    emitted_first_chunk = False
 
     def flush(*, final: bool) -> None:
-        nonlocal pending, since_last_chunk
+        nonlocal pending, since_last_chunk, emitted_first_chunk
         if not pending and not final:
             return
         chunk = GeometryChunk(
@@ -192,39 +332,71 @@ def stream_geometry(
             is_final=final,
         )
         on_chunk(chunk)
+        emitted_first_chunk = True
         pending = {}
         since_last_chunk = 0
 
-    while True:
-        try:
-            elem = it.get()
-        except Exception:  # noqa: BLE001 - a single element failing to tessellate should not abort the run
-            elem = None
+    def run_pass(include: list[str] | None, exclude: list[str]) -> bool:
+        """Iterate one include/exclude subset; returns False on cancellation."""
+        nonlocal total_processed, since_last_chunk
+        kwargs: dict[str, object] = {"geometry_library": GEOMETRY_LIBRARY}
+        if include is not None:
+            kwargs["include"] = include
+        else:
+            kwargs["exclude"] = exclude
+        it = geom.iterator(active_settings, model, threads, **kwargs)
+        if not it.initialize():
+            return True
 
-        if elem is not None:
-            geometry = getattr(elem, "geometry", None)
-            entity_id = getattr(elem, "id", None)
-            type_name = str(getattr(elem, "type", None) or "UNKNOWN").upper()
-            if geometry is not None and entity_id is not None:
-                verts_buffer = getattr(geometry, "verts_buffer", None)
-                faces_buffer = getattr(geometry, "faces_buffer", None)
-                if verts_buffer and faces_buffer:
-                    verts_f32 = np.frombuffer(verts_buffer, dtype=np.float64).astype(np.float32)
-                    faces_u32 = np.frombuffer(faces_buffer, dtype=np.uint32)
-                    if verts_f32.size and faces_u32.size:
-                        acc = pending.get(type_name)
-                        if acc is None:
-                            acc = _GroupAccumulator(type_name)
-                            pending[type_name] = acc
-                        acc.add_element(int(entity_id), verts_f32, faces_u32)
-            total_processed += 1
-            since_last_chunk += 1
+        while True:
+            if should_cancel is not None and should_cancel():
+                return False
+            try:
+                elem = it.get()
+            except Exception:  # noqa: BLE001 - a single element failing to tessellate should not abort the run
+                elem = None
 
-        if since_last_chunk >= elements_per_chunk:
-            flush(final=False)
+            if elem is not None:
+                geometry = getattr(elem, "geometry", None)
+                entity_id = getattr(elem, "id", None)
+                type_name = str(getattr(elem, "type", None) or "UNKNOWN").upper()
+                if geometry is not None and entity_id is not None:
+                    verts_buffer = getattr(geometry, "verts_buffer", None)
+                    faces_buffer = getattr(geometry, "faces_buffer", None)
+                    if verts_buffer and faces_buffer:
+                        verts_f32 = np.frombuffer(verts_buffer, dtype=np.float64).astype(np.float32)
+                        faces_u32 = np.frombuffer(faces_buffer, dtype=np.uint32)
+                        if verts_f32.size and faces_u32.size:
+                            for bucket_name, bucket_verts, bucket_faces in split_element_buckets(
+                                type_name, geometry, verts_f32, faces_u32
+                            ):
+                                acc = pending.get(bucket_name)
+                                if acc is None:
+                                    acc = _GroupAccumulator(bucket_name)
+                                    pending[bucket_name] = acc
+                                acc.add_element(int(entity_id), bucket_verts, bucket_faces)
+                total_processed += 1
+                since_last_chunk += 1
 
-        if not it.next():
-            break
+            threshold = min(first_chunk_elements, elements_per_chunk) if not emitted_first_chunk else elements_per_chunk
+            if since_last_chunk >= threshold:
+                flush(final=False)
+
+            if not it.next():
+                break
+        return True
+
+    if priority:
+        if not run_pass(priority, []):
+            return total_processed
+        # Flush the priority remainder before the second pass starts so the
+        # building shell is fully on screen while small parts are extracted.
+        flush(final=False)
+        if not run_pass(None, EXCLUDE_TYPES + priority):
+            return total_processed
+    else:
+        if not run_pass(None, EXCLUDE_TYPES):
+            return total_processed
 
     flush(final=True)
     return total_processed

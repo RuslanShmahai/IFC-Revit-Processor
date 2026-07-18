@@ -17,6 +17,8 @@ dependencies = [
 dev = [
     "PyInstaller>=6.0",
     "pytest>=8.0",
+    "ruff>=0.15",
+    "mypy>=1.11",
 ]
 
 [project.scripts]
@@ -58,3 +60,62 @@ py-modules = [
 [tool.setuptools.packages.find]
 include = ["scripts*"]
 namespaces = true
+
+[tool.ruff]
+target-version = "py311"
+# Respects .gitignore by default, which already excludes every non-source
+# scratch/build/vendor directory in this repo root - no extra excludes needed.
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP"]
+# E501 (line length) and E701/E702 (multiple statements per line) are not
+# followed as conventions anywhere in this codebase (process_ifc.py's manual
+# STEP parser in particular uses deliberate compact one-liners) - enforcing
+# them now would produce a large cosmetic diff disconnected from bug-catching.
+ignore = ["E501", "E701", "E702"]
+
+[tool.ruff.lint.per-file-ignores]
+# Thin compatibility wrapper that deliberately re-exports everything from
+# process_ifc_qt_app via `import *` (see docs/ARCHITECTURE.md 2.1).
+"process_ifc_qt.py" = ["E402", "F405"]
+# `ifcopenshell = pytest.importorskip(...)` must run before the submodule
+# imports below it so the whole file skips cleanly when ifcopenshell isn't
+# installed, instead of a hard ImportError.
+"tests/test_native_geometry_stream.py" = ["E402", "F811"]
+
+[tool.mypy]
+python_version = "3.11"
+mypy_path = "."
+namespace_packages = true
+explicit_package_bases = true
+# .gitignore-covered scratch/duplicate directories (e.g. _report_design_pack/
+# contains a stray duplicate of scripts/export_ifc_elements_to_xlsx.py) are
+# not respected by mypy, so the checked file set is listed explicitly instead
+# of relying on excludes - mirrors [tool.setuptools] py-modules above.
+files = ["*.py", "scripts", "tests"]
+ignore_missing_imports = false
+disallow_untyped_defs = false
+check_untyped_defs = true
+
+[[tool.mypy.overrides]]
+module = ["ifcopenshell.*"]
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+# MainWindow/IfcViewerPanel are assembled from these mixins via multiple
+# inheritance (see docs/ARCHITECTURE.md 2.1) - each mixin only defines a
+# fraction of the composed class's attributes, so mypy checking a mixin in
+# isolation produces overwhelming attribute/union false positives (~85% of
+# this project's total findings on first run). Other error classes for these
+# files stay enabled.
+module = [
+    "main_window_excel_mixin",
+    "main_window_spatial_mixin",
+    "main_window_steps_mixin",
+    "main_window_visible_psets_mixin",
+    "viewer_panel_bridge_mixin",
+    "viewer_panel_details_mixin",
+    "viewer_panel_selection_mixin",
+    "viewer_panel_tree_mixin",
+]
+disable_error_code = ["attr-defined", "has-type", "union-attr"]

@@ -3,84 +3,27 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
-import sys
 from collections import defaultdict
 from pathlib import Path
 
-from process_ifc import IfcProcessor, NON_ELEMENT, decoded_strings
+from ifc_structure_index import (
+    display_name,
+    entity_description,
+    property_display_value,
+    resolve_classification_target,
+    type_label,
+)
+from process_ifc import NON_ELEMENT, IfcProcessor, decoded_strings
 
-
-SPATIAL_TYPES = {"IFCPROJECT", "IFCSITE", "IFCBUILDING", "IFCBUILDINGSTOREY"}
-
-
-def _type_label(entity_type: str) -> str:
-    if entity_type == "IFCBUILDINGSTOREY":
-        return "Storey"
-    label = entity_type.removeprefix("IFC")
-    label = label.replace("STANDARDCASE", "Standard Case")
-    label = label.replace("_", " ")
-    label = label.title()
-    return label.replace("Ifc", "IFC")
-
-
-def _group_label(entity_type: str) -> str:
-    mapping = {
-        "IFCWALL": "Walls",
-        "IFCWALLSTANDARDCASE": "Walls",
-        "IFCCOLUMN": "Columns",
-        "IFCBEAM": "Beams",
-        "IFCSLAB": "Slabs",
-        "IFCSTAIR": "Stairs",
-        "IFCSTAIRFLIGHT": "Stairs",
-        "IFCDOOR": "Doors",
-        "IFCWINDOW": "Windows",
-        "IFCRAILING": "Railings",
-        "IFCPLATE": "Plates",
-        "IFCSPACE": "Spaces",
-        "IFCMEMBER": "Members",
-        "IFCFLOWSEGMENT": "Flow Segments",
-        "IFCFLOWTERMINAL": "Flow Terminals",
-        "IFCFLOWFITTING": "Flow Fittings",
-        "IFCCURTAINWALL": "Curtain Walls",
-    }
-    return mapping.get(entity_type, _type_label(entity_type))
-
-
-def _display_name(proc: IfcProcessor, entity_id: int) -> str:
-    typ = proc.types.get(entity_id, "")
-    ds = decoded_strings(proc.raw_args.get(entity_id, ""))
-    if typ in SPATIAL_TYPES:
-        if len(ds) >= 2 and ds[1]:
-            return ds[1]
-        if ds:
-            return ds[0]
-    for value in ds[1:3]:
-        if value:
-            return value
-    for value in ds[:3]:
-        if value:
-            return value
-    return f"#{entity_id}"
-
-
-def _description(proc: IfcProcessor, entity_id: int) -> str:
-    typ = proc.types.get(entity_id, "")
-    ds = decoded_strings(proc.raw_args.get(entity_id, ""))
-    if typ in SPATIAL_TYPES:
-        if len(ds) >= 3 and ds[2]:
-            return ds[2]
-        return ""
-    if len(ds) >= 4 and ds[3]:
-        return ds[3]
-    if len(ds) >= 3 and ds[2]:
-        return ds[2]
-    return ""
+# Bump this whenever the snapshot payload shape or any shared display helper
+# in ifc_structure_index.py changes, so stale caches are regenerated.
+SNAPSHOT_SCHEMA = "ifc-structure-snapshot-v4"
 
 
 def _cache_file_for(source: Path, cache_dir: Path) -> Path:
     stat = source.stat()
     fingerprint = hashlib.sha1(
-        f"{source.resolve()}|{stat.st_size}|{stat.st_mtime_ns}".encode("utf-8")
+        f"{source.resolve()}|{stat.st_size}|{stat.st_mtime_ns}".encode()
     ).hexdigest()
     return cache_dir / f"{fingerprint}.json"
 
@@ -90,13 +33,39 @@ def snapshot_cache_path(source: Path, cache_dir: Path) -> Path:
     return _cache_file_for(source, cache_dir)
 
 
+def _snapshot_matches_source(snapshot: dict[str, object], source: Path) -> bool:
+    stat = source.stat()
+    return (
+        snapshot.get("schema") == SNAPSHOT_SCHEMA
+        and snapshot.get("source") == str(source.resolve())
+        and snapshot.get("source_size") == stat.st_size
+        and snapshot.get("source_mtime_ns") == stat.st_mtime_ns
+    )
+
+
+def load_cached_snapshot(source: Path, cache_dir: Path) -> tuple[Path, dict[str, object]] | None:
+    """Return a validated cached snapshot if the file still matches the IFC source."""
+    cache_file = snapshot_cache_path(source, cache_dir)
+    if not cache_file.is_file():
+        return None
+    try:
+        cached = json.loads(cache_file.read_text(encoding="utf-8"))
+    except Exception:
+        return None
+    if not isinstance(cached, dict):
+        return None
+    if not _snapshot_matches_source(cached, source):
+        return None
+    return cache_file, cached
+
+
 def build_snapshot(source: Path) -> dict:
     proc = IfcProcessor(source)
     parent_by_child: dict[int, int] = {}
     children_by_parent: dict[int, list[int]] = defaultdict(list)
     contained_by_storey: dict[int, list[int]] = defaultdict(list)
-    group_members_by_storey: dict[int, dict[str, list[int]]] = defaultdict(lambda: defaultdict(list))
     psets_by_entity: dict[int, list[dict[str, object]]] = defaultdict(list)
+    classifications_by_entity: dict[int, list[dict[str, str]]] = defaultdict(list)
 
     root_projects = [eid for eid in proc._by_type.get("IFCPROJECT", []) if eid not in proc.deleted]
     if not root_projects:
@@ -125,27 +94,6 @@ def build_snapshot(source: Path) -> dict:
         for obj in objects:
             contained_by_storey[storey_id].append(obj)
             parent_by_child.setdefault(obj, storey_id)
-            typ = proc.types.get(obj, "")
-            if typ and typ not in {"IFCPROPERTYSET", "IFCELEMENTQUANTITY", "IFCRELDEFINESBYPROPERTIES"}:
-                group_members_by_storey[storey_id][_group_label(typ)].append(obj)
-
-    def property_value(prop_id: int) -> str:
-        typ = proc.types.get(prop_id, "")
-        args = proc.raw_args.get(prop_id, "")
-        parts = args.split(",")
-        if typ == "IFCPROPERTYSINGLEVALUE" and len(parts) >= 3:
-            raw = parts[2].strip()
-        elif typ.startswith("IFCQUANTITY") and len(parts) >= 4:
-            raw = parts[3].strip()
-        else:
-            return ""
-        if raw in {"$", ""}:
-            return ""
-        if raw.startswith("IFCTEXT(") or raw.startswith("IFCLABEL(") or raw.startswith("IFCIDENTIFIER("):
-            raw = raw[raw.find("(") + 1 : raw.rfind(")")]
-        if raw.startswith("'") and raw.endswith("'"):
-            raw = raw[1:-1].replace("''", "'")
-        return raw
 
     related_objects = proc._pset_related_objects()
     for pset_id, objects in related_objects.items():
@@ -155,7 +103,7 @@ def build_snapshot(source: Path) -> dict:
         props: list[dict[str, str]] = []
         for prop_id in proc.prop_refs_of(pset_id):
             prop_name = proc.prop_name(prop_id)
-            prop_val = property_value(prop_id)
+            prop_val = property_display_value(proc, prop_id)
             if prop_name or prop_val:
                 props.append({"label": prop_name or f"#{prop_id}", "value": prop_val, "unit": ""})
         if not props:
@@ -164,6 +112,18 @@ def build_snapshot(source: Path) -> dict:
             if obj in proc.deleted:
                 continue
             psets_by_entity[obj].append({"name": pset_name, "props": props})
+
+    classification_related = proc._classification_related_objects()
+    for target_id, objects in classification_related.items():
+        if target_id in proc.deleted:
+            continue
+        info = resolve_classification_target(proc, target_id)
+        if not (info["system"] or info["code"] or info["name"]):
+            continue
+        for obj in objects:
+            if obj in proc.deleted:
+                continue
+            classifications_by_entity[obj].append(info)
 
     relevant_ids: set[int] = set(root_projects)
     relevant_ids.update(parent_by_child.keys())
@@ -185,9 +145,9 @@ def build_snapshot(source: Path) -> dict:
         ds = decoded_strings(proc.raw_args.get(eid, ""))
         nodes[eid] = {
             "type": typ,
-            "typeLabel": _type_label(typ),
-            "name": _display_name(proc, eid),
-            "description": _description(proc, eid),
+            "typeLabel": type_label(typ),
+            "name": display_name(proc, eid),
+            "description": entity_description(proc, eid),
             "globalId": ds[0] if ds else "",
         }
 
@@ -198,7 +158,7 @@ def build_snapshot(source: Path) -> dict:
     )
 
     return {
-        "schema": "ifc-structure-snapshot-v2",
+        "schema": SNAPSHOT_SCHEMA,
         "source": str(source.resolve()),
         "source_size": source.stat().st_size,
         "source_mtime_ns": source.stat().st_mtime_ns,
@@ -207,13 +167,13 @@ def build_snapshot(source: Path) -> dict:
         "parent_by_child": {str(k): v for k, v in parent_by_child.items()},
         "children_by_parent": {str(k): v for k, v in children_by_parent.items()},
         "contained_by_storey": {str(k): v for k, v in contained_by_storey.items()},
-        "group_members_by_storey": {
-            str(storey): {group: members for group, members in groups.items()}
-            for storey, groups in group_members_by_storey.items()
-        },
         "psets_by_entity": {
             str(entity_id): value
             for entity_id, value in psets_by_entity.items()
+        },
+        "classifications_by_entity": {
+            str(entity_id): value
+            for entity_id, value in classifications_by_entity.items()
         },
         "element_count": element_count,
         "entity_count": len(nodes),
@@ -222,19 +182,12 @@ def build_snapshot(source: Path) -> dict:
 
 def snapshot_command(source: Path, cache_dir: Path) -> int:
     cache_dir.mkdir(parents=True, exist_ok=True)
+    cached = load_cached_snapshot(source, cache_dir)
+    if cached is not None:
+        cache_file, _snapshot = cached
+        print(str(cache_file))
+        return 0
     cache_file = snapshot_cache_path(source, cache_dir)
-    if cache_file.is_file():
-        try:
-            cached = json.loads(cache_file.read_text(encoding="utf-8"))
-            if (
-                cached.get("schema") == "ifc-structure-snapshot-v2"
-                and cached.get("source_size") == source.stat().st_size
-                and cached.get("source_mtime_ns") == source.stat().st_mtime_ns
-            ):
-                print(str(cache_file))
-                return 0
-        except Exception:
-            pass
     snapshot = build_snapshot(source)
     cache_file.write_text(json.dumps(snapshot, ensure_ascii=False), encoding="utf-8")
     print(str(cache_file))

@@ -10,6 +10,7 @@ class ViewerPanelDetailsMixin:
         tree.setHeaderLabels(headers)
         tree.setAlternatingRowColors(True)
         tree.setRootIsDecorated(True)
+        tree.setUniformRowHeights(True)
         tree.setSelectionBehavior(QAbstractItemView.SelectRows)
         tree.setSelectionMode(QAbstractItemView.SingleSelection)
         tree.setMinimumHeight(160)
@@ -20,7 +21,9 @@ class ViewerPanelDetailsMixin:
 
     def _clear_detail_tree(self, tree: QTreeWidget) -> None:
         tree.blockSignals(True)
+        tree.setUpdatesEnabled(False)
         tree.clear()
+        tree.setUpdatesEnabled(True)
         tree.blockSignals(False)
 
     def _clear_structure_details(self) -> None:
@@ -32,23 +35,27 @@ class ViewerPanelDetailsMixin:
 
     def _set_detail_rows(self, tree: QTreeWidget, rows: list[tuple[str, str, str]]) -> None:
         self._clear_detail_tree(tree)
-        for name, value, unit in rows:
-            tree.addTopLevelItem(QTreeWidgetItem([name, value, unit]))
-        tree.resizeColumnToContents(0)
-        tree.resizeColumnToContents(1)
+        tree.setUpdatesEnabled(False)
+        try:
+            for name, value, unit in rows:
+                tree.addTopLevelItem(QTreeWidgetItem([name, value, unit]))
+        finally:
+            tree.setUpdatesEnabled(True)
 
     def _set_grouped_detail_rows(self, tree: QTreeWidget, groups: dict[str, list[tuple[str, str, str]]]) -> None:
         self._clear_detail_tree(tree)
-        for group_name, rows in groups.items():
-            group_item = QTreeWidgetItem([group_name, "", ""])
-            group_item.setFirstColumnSpanned(False)
-            tree.addTopLevelItem(group_item)
-            for name, value, unit in rows:
-                child = QTreeWidgetItem([name, value, unit])
-                group_item.addChild(child)
-            group_item.setExpanded(True)
-        tree.resizeColumnToContents(0)
-        tree.resizeColumnToContents(1)
+        tree.setUpdatesEnabled(False)
+        try:
+            for group_name, rows in groups.items():
+                group_item = QTreeWidgetItem([group_name, "", ""])
+                group_item.setFirstColumnSpanned(False)
+                tree.addTopLevelItem(group_item)
+                for name, value, unit in rows:
+                    child = QTreeWidgetItem([name, value, unit])
+                    group_item.addChild(child)
+                group_item.setExpanded(True)
+        finally:
+            tree.setUpdatesEnabled(True)
 
     def _populate_structure_details(self, entity_id: int, payload: dict[str, object] | None = None) -> None:
         index = self._structure_index
